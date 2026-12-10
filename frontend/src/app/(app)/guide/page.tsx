@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { getProfile } from "@/lib/api";
 import type { Goal } from "@/lib/types";
+import { ExerciseLibrarySection } from "@/components/guide/ExerciseLibrarySection";
 
 interface GoalPlaybook {
   id: Goal;
@@ -503,6 +504,9 @@ export default function PlaybookPage() {
             );
           })}
         </section>
+
+        {/* Visual Exercise Library */}
+        <ExerciseLibrarySection />
       </div>
     </div>
   );

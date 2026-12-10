@@ -1,16 +1,21 @@
+/* eslint-disable @next/next/no-img-element */
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import {
   ArrowLeftRight,
   Check,
+  Dumbbell,
   Flame,
   Loader2,
+  PlayCircle,
   Plus,
   Trash2,
   Trophy,
   X,
 } from "lucide-react";
+import { findExerciseVisual, getExerciseImageUrl } from "@/lib/exerciseMedia";
+import { ExerciseGuideModal } from "@/components/workout/ExerciseGuideModal";
 import type {
   ExerciseTemplate,
   PreviousSetSummary,
@@ -62,6 +67,17 @@ export function ExerciseCard({
 
   const [isSwapping, setIsSwapping] = useState(false);
   const [swapInput, setSwapInput] = useState(displayName);
+  const [guideOpen, setGuideOpen] = useState(false);
+  const [failedThumbUrl, setFailedThumbUrl] = useState<string | null>(null);
+
+  const matchedVisual = useMemo(
+    () => findExerciseVisual(displayName),
+    [displayName]
+  );
+  const thumbUrl =
+    matchedVisual && matchedVisual.images.length > 0
+      ? getExerciseImageUrl(matchedVisual.images[0])
+      : null;
 
   const loggedByNumber = new Map<number, WorkoutSet>();
   for (const s of loggedSets) {
@@ -211,7 +227,31 @@ export function ExerciseCard({
   return (
     <article className="rounded-2xl border border-[#222228] bg-[#121215] p-4">
       {/* Header */}
-      <div className="flex items-start justify-between gap-2">
+      <div className="flex items-start justify-between gap-2.5">
+        {thumbUrl && (
+          <button
+            type="button"
+            onClick={() => setGuideOpen(true)}
+            aria-label={`View form demo for ${displayName}`}
+            title="View form demo"
+            className="group relative h-12 w-12 shrink-0 overflow-hidden rounded-xl border border-[#222228] bg-[#09090B] transition-colors hover:border-[#FF2E4C]/60"
+          >
+            {failedThumbUrl !== thumbUrl ? (
+              <img
+                src={thumbUrl}
+                alt={displayName}
+                loading="lazy"
+                onError={() => setFailedThumbUrl(thumbUrl)}
+                className="h-full w-full object-cover opacity-90 transition-opacity group-hover:opacity-100"
+              />
+            ) : (
+              <div className="flex h-full w-full items-center justify-center text-[#A1A1AA]">
+                <Dumbbell className="h-4 w-4" />
+              </div>
+            )}
+          </button>
+        )}
+
         <div className="min-w-0 flex-1">
           {isSwapping ? (
             <div className="flex items-center gap-1.5">
@@ -275,18 +315,29 @@ export function ExerciseCard({
         </div>
 
         {!isSwapping && (
-          <button
-            type="button"
-            onClick={() => {
-              setSwapInput(displayName);
-              setIsSwapping(true);
-            }}
-            title="Swap exercise for this session"
-            aria-label={`Swap ${displayName}`}
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#222228] bg-[#18181C] text-[#A1A1AA] transition-colors hover:border-[#FF2E4C]/50 hover:text-[#FAFAFA]"
-          >
-            <ArrowLeftRight className="h-3.5 w-3.5" />
-          </button>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setGuideOpen(true)}
+              title="View form cues and demo"
+              className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#222228] bg-[#18181C] px-2 text-[11px] font-medium text-[#FAFAFA] transition-colors hover:border-[#FF2E4C]/50 hover:text-[#FF2E4C]"
+            >
+              <PlayCircle className="h-3.5 w-3.5 text-[#FF2E4C]" />
+              <span>Form / Demo</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setSwapInput(displayName);
+                setIsSwapping(true);
+              }}
+              title="Swap exercise for this session"
+              aria-label={`Swap ${displayName}`}
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#222228] bg-[#18181C] text-[#A1A1AA] transition-colors hover:border-[#FF2E4C]/50 hover:text-[#FAFAFA]"
+            >
+              <ArrowLeftRight className="h-3.5 w-3.5" />
+            </button>
+          </div>
         )}
       </div>
 
@@ -458,6 +509,12 @@ export function ExerciseCard({
         <Plus className="h-3.5 w-3.5" />
         <span>Add Set</span>
       </button>
+
+      <ExerciseGuideModal
+        exerciseName={displayName}
+        open={guideOpen}
+        onClose={() => setGuideOpen(false)}
+      />
     </article>
   );
 }

@@ -1,3 +1,4 @@
+/* eslint-disable @next/next/no-img-element */
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
@@ -11,6 +12,7 @@ import {
   History,
   Loader2,
   Play,
+  PlayCircle,
   RefreshCw,
   Sparkles,
   Trophy,
@@ -33,7 +35,9 @@ import type {
 } from "@/lib/types";
 import { formatShortDate, pickNextTemplate } from "@/lib/workoutUtils";
 import { ActiveSessionView } from "@/components/workout/ActiveSessionView";
+import { ExerciseGuideModal } from "@/components/workout/ExerciseGuideModal";
 import { SplitGeneratorCard } from "@/components/workout/SplitGeneratorCard";
+import { findExerciseVisual, getExerciseImageUrl } from "@/lib/exerciseMedia";
 
 export default function WorkoutPage() {
   const [profile, setProfile] = useState<Profile | null>(null);
@@ -53,6 +57,12 @@ export default function WorkoutPage() {
   const [loading, setLoading] = useState(true);
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [guideExerciseName, setGuideExerciseName] = useState<string | null>(
+    null
+  );
+  const [failedThumbUrls, setFailedThumbUrls] = useState<
+    Record<string, boolean>
+  >({});
 
   const loadWorkoutData = useCallback(async () => {
     setLoading(true);
@@ -367,29 +377,80 @@ export default function WorkoutPage() {
               </div>
 
               <ul className="space-y-2">
-                {selectedTemplate.exercises.map((ex, idx) => (
-                  <li
-                    key={`${selectedTemplate.id}-${idx}-${ex.name}`}
-                    className="flex items-center justify-between gap-2 rounded-xl border border-[#222228] bg-[#18181C] px-3 py-2.5"
-                  >
-                    <div className="min-w-0">
-                      <p className="truncate text-xs font-semibold text-[#FAFAFA]">
-                        {ex.name}
-                      </p>
-                      <p className="mt-0.5 text-[10px] uppercase tracking-wider text-[#A1A1AA]">
-                        {ex.muscle_group}
-                      </p>
-                    </div>
-                    <div className="shrink-0 text-right">
-                      <p className="font-metric text-xs font-semibold text-[#FAFAFA]">
-                        {ex.target_sets} × {ex.min_reps}–{ex.max_reps}
-                      </p>
-                      <p className="font-metric text-[10px] text-[#A1A1AA]">
-                        {ex.rest_sec}s rest
-                      </p>
-                    </div>
-                  </li>
-                ))}
+                {selectedTemplate.exercises.map((ex, idx) => {
+                  const visual = findExerciseVisual(ex.name);
+                  const thumbUrl =
+                    visual && visual.images.length > 0
+                      ? getExerciseImageUrl(visual.images[0])
+                      : null;
+                  const showThumb = Boolean(
+                    thumbUrl && !failedThumbUrls[thumbUrl]
+                  );
+
+                  return (
+                    <li
+                      key={`${selectedTemplate.id}-${idx}-${ex.name}`}
+                      className="flex items-center justify-between gap-2.5 rounded-xl border border-[#222228] bg-[#18181C] px-3 py-2.5"
+                    >
+                      <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                        {thumbUrl && (
+                          <button
+                            type="button"
+                            onClick={() => setGuideExerciseName(ex.name)}
+                            aria-label={`View form demo for ${ex.name}`}
+                            title="View form demo"
+                            className="h-12 w-12 shrink-0 overflow-hidden rounded-lg border border-[#222228] bg-[#09090B] transition-colors hover:border-[#FF2E4C]/60"
+                          >
+                            {showThumb ? (
+                              <img
+                                src={thumbUrl}
+                                alt={ex.name}
+                                loading="lazy"
+                                onError={() =>
+                                  setFailedThumbUrls((prev) => ({
+                                    ...prev,
+                                    [thumbUrl]: true,
+                                  }))
+                                }
+                                className="h-full w-full object-cover"
+                              />
+                            ) : (
+                              <div className="flex h-full w-full items-center justify-center text-[#A1A1AA]">
+                                <Dumbbell className="h-4 w-4" />
+                              </div>
+                            )}
+                          </button>
+                        )}
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-xs font-semibold text-[#FAFAFA]">
+                            {ex.name}
+                          </p>
+                          <div className="mt-1 flex flex-wrap items-center gap-2">
+                            <p className="text-[10px] uppercase tracking-wider text-[#A1A1AA]">
+                              {ex.muscle_group}
+                            </p>
+                            <button
+                              type="button"
+                              onClick={() => setGuideExerciseName(ex.name)}
+                              className="inline-flex items-center gap-1 rounded-md border border-[#222228] bg-[#121215] px-1.5 py-0.5 text-[10px] font-medium text-[#FAFAFA] transition-colors hover:border-[#FF2E4C]/50 hover:text-[#FF2E4C]"
+                            >
+                              <PlayCircle className="h-3 w-3 text-[#FF2E4C]" />
+                              <span>Form / Demo</span>
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                      <div className="shrink-0 text-right">
+                        <p className="font-metric text-xs font-semibold text-[#FAFAFA]">
+                          {ex.target_sets} × {ex.min_reps}–{ex.max_reps}
+                        </p>
+                        <p className="font-metric text-[10px] text-[#A1A1AA]">
+                          {ex.rest_sec}s rest
+                        </p>
+                      </div>
+                    </li>
+                  );
+                })}
               </ul>
 
               <button
@@ -479,6 +540,12 @@ export default function WorkoutPage() {
           </ul>
         )}
       </section>
+
+      <ExerciseGuideModal
+        exerciseName={guideExerciseName ?? ""}
+        open={guideExerciseName !== null}
+        onClose={() => setGuideExerciseName(null)}
+      />
     </div>
   );
 }
