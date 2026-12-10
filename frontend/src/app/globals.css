@@ -1,0 +1,57 @@
+@import "tailwindcss";
+
+:root {
+  --bg-canvas: #09090B;
+  --bg-surface: #121215;
+  --bg-elevated: #18181C;
+  --border-hairline: #222228;
+  --accent-primary: #FF2E4C;
+  --accent-hover: #E11D48;
+  --accent-subtle: rgba(255, 46, 76, 0.14);
+  --semantic-success: #22C55E;
+  --semantic-warning: #F59E0B;
+  --text-primary: #FAFAFA;
+  --text-muted: #A1A1AA;
+}
+
+@theme inline {
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-mono), ui-monospace, SFMono-Regular, monospace;
+
+  --color-canvas: var(--bg-canvas);
+  --color-surface: var(--bg-surface);
+  --color-elevated: var(--bg-elevated);
+  --color-hairline: var(--border-hairline);
+  --color-accent: var(--accent-primary);
+  --color-accent-hover: var(--accent-hover);
+  --color-success: var(--semantic-success);
+  --color-warning: var(--semantic-warning);
+  --color-foreground: var(--text-primary);
+  --color-muted: var(--text-muted);
+}
+
+html,
+body {
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  color-scheme: dark;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.font-metric {
+  font-family: var(--font-mono), ui-monospace, SFMono-Regular, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* Sticky coach input: sits directly above the 62px bottom nav, including its iOS safe-area padding */
+.bottom-above-nav {
+  bottom: calc(62px + env(safe-area-inset-bottom, 0px));
+}

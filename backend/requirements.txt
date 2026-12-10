@@ -1,0 +1,9 @@
+fastapi
+uvicorn[standard]
+pydantic
+pydantic-settings
+supabase>=2.15.0
+google-genai
+python-multipart
+pytest
+httpx
