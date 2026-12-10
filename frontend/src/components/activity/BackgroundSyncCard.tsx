@@ -19,6 +19,7 @@ import {
   rotateActivitySyncToken,
   sendTestWebhookSync,
 } from "@/lib/api";
+import { StepSyncFlowchart } from "@/components/guide/StepSyncFlowchart";
 
 interface BackgroundSyncCardProps {
   onSynced: () => Promise<void>;
@@ -286,6 +287,16 @@ export function BackgroundSyncCard({
           <span>{error}</span>
         </div>
       )}
+
+      {/* Visual 3-Block Step Sync Flowchart */}
+      <div className="mt-4">
+        <StepSyncFlowchart
+          platform={platform}
+          onPlatformChange={setPlatform}
+          webhookUrl={webhookUrl}
+          maskedToken={syncToken ? maskedToken : undefined}
+        />
+      </div>
 
       {/* Platform Setup Steps */}
       <div className="mt-4 rounded-xl border border-[#222228] bg-[#18181C] p-3.5">

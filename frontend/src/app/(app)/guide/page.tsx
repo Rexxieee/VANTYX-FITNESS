@@ -19,7 +19,9 @@ import {
 } from "lucide-react";
 import { getProfile } from "@/lib/api";
 import type { Goal } from "@/lib/types";
+import { AppWalkthroughVisual } from "@/components/guide/AppWalkthroughVisual";
 import { ExerciseLibrarySection } from "@/components/guide/ExerciseLibrarySection";
+import { StepSyncFlowchart } from "@/components/guide/StepSyncFlowchart";
 
 interface GoalPlaybook {
   id: Goal;
@@ -407,6 +409,9 @@ export default function PlaybookPage() {
           </div>
         </section>
 
+        {/* Visual App Walkthrough */}
+        <AppWalkthroughVisual />
+
         {/* Section 3 — Feature-by-Feature Expandable Accordions */}
         <section className="space-y-2.5">
           <h2 className="px-1 text-xs font-semibold uppercase tracking-[0.16em] text-[#A1A1AA]">
@@ -503,6 +508,14 @@ export default function PlaybookPage() {
               </div>
             );
           })}
+        </section>
+
+        {/* 24/7 Step Auto-Sync Diagram */}
+        <section className="space-y-2.5">
+          <h2 className="px-1 text-xs font-semibold uppercase tracking-[0.16em] text-[#A1A1AA]">
+            24/7 Step Auto-Sync Diagram
+          </h2>
+          <StepSyncFlowchart />
         </section>
 
         {/* Visual Exercise Library */}
