@@ -7,6 +7,7 @@ import {
   Activity,
   AlertTriangle,
   ArrowRight,
+  BookOpen,
   Bot,
   Camera,
   Dumbbell,
@@ -435,6 +436,14 @@ export default function TodayDashboardPage() {
         </div>
 
         <div className="flex items-center gap-1.5">
+          <Link
+            href="/guide"
+            aria-label="Open VANTYX Playbook Guide"
+            title="VANTYX Playbook"
+            className="flex h-9 w-9 items-center justify-center rounded-xl border border-[#222228] bg-[#121215] text-[#A1A1AA] transition-colors hover:border-[#FF2E4C]/50 hover:text-[#FAFAFA]"
+          >
+            <BookOpen className="h-4 w-4" />
+          </Link>
           <button
             type="button"
             onClick={() => setIsEditingProfile(true)}
