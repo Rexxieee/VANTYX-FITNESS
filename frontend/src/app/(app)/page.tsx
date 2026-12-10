@@ -4,11 +4,13 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
+  Activity,
   AlertTriangle,
   ArrowRight,
   Bot,
   Camera,
   Dumbbell,
+  Footprints,
   Loader2,
   LogOut,
   Pencil,
@@ -20,6 +22,7 @@ import {
 import {
   ApiError,
   getActiveWorkoutSession,
+  getActivitySummary,
   getDailyDietSummary,
   getProfile,
   getStaples,
@@ -32,6 +35,7 @@ import {
 import { supabase } from "@/lib/supabase";
 import type {
   ActiveWorkoutSession,
+  ActivitySummary,
   DailyDietSummary,
   Goal,
   Profile,
@@ -163,6 +167,8 @@ export default function TodayDashboardPage() {
   const [latestCheckin, setLatestCheckin] = useState<WeeklyCheckin | null>(
     null
   );
+  const [activitySummary, setActivitySummary] =
+    useState<ActivitySummary | null>(null);
 
   // Quick Morning Weigh-In state
   const [quickWeight, setQuickWeight] = useState("");
@@ -188,6 +194,7 @@ export default function TodayDashboardPage() {
       templatesResult,
       historyResult,
       checkinsResult,
+      activityResult,
     ] = await Promise.allSettled([
       getProfile(),
       getStaples(),
@@ -197,6 +204,7 @@ export default function TodayDashboardPage() {
       getWorkoutTemplates(),
       getWorkoutHistory(),
       getWeeklyCheckins(1),
+      getActivitySummary(7),
     ]);
 
     if (staplesResult.status === "fulfilled") {
@@ -226,6 +234,9 @@ export default function TodayDashboardPage() {
     }
     if (checkinsResult.status === "fulfilled") {
       setLatestCheckin(checkinsResult.value[0] ?? null);
+    }
+    if (activityResult.status === "fulfilled") {
+      setActivitySummary(activityResult.value);
     }
 
     if (profileResult.status === "fulfilled") {
@@ -392,6 +403,14 @@ export default function TodayDashboardPage() {
   const todayWeighIn = weighInSummary?.points.find(
     (p) => p.weigh_date === todayIso
   );
+
+  const todaySteps = activitySummary?.today.steps ?? 0;
+  const stepGoal = activitySummary?.daily_step_goal ?? 8000;
+  const stepPct = Math.min(
+    100,
+    Math.round((todaySteps / Math.max(stepGoal, 1)) * 100)
+  );
+  const stepGoalHit = todaySteps >= stepGoal;
 
   return (
     <div className="space-y-4 px-4 py-5">
@@ -614,6 +633,71 @@ export default function TodayDashboardPage() {
             {weighInError}
           </p>
         )}
+      </section>
+
+      {/* Daily Movement & Steps Card */}
+      <section className="rounded-2xl border border-[#222228] bg-[#121215] p-4">
+        <div className="flex items-start justify-between gap-2">
+          <div>
+            <div className="flex items-center gap-2">
+              <Footprints className="h-4 w-4 text-[#FF2E4C]" />
+              <h2 className="text-xs font-semibold uppercase tracking-[0.14em] text-[#A1A1AA]">
+                Daily Movement &amp; Steps
+              </h2>
+            </div>
+            <div className="mt-2 flex items-baseline gap-1.5">
+              <span
+                className={`font-metric text-3xl font-bold tracking-tight ${
+                  stepGoalHit ? "text-[#22C55E]" : "text-[#FAFAFA]"
+                }`}
+              >
+                {todaySteps.toLocaleString()}
+              </span>
+              <span className="font-metric text-xs text-[#A1A1AA]">
+                / {stepGoal.toLocaleString()}
+              </span>
+            </div>
+          </div>
+
+          {stepGoalHit && (
+            <span className="rounded-md bg-[#22C55E]/20 px-2 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wider text-[#22C55E]">
+              GOAL HIT
+            </span>
+          )}
+        </div>
+
+        <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-[#18181C]">
+          <div
+            className={`h-full rounded-full transition-all duration-300 ${
+              stepGoalHit ? "bg-[#22C55E]" : "bg-[#FF2E4C]"
+            }`}
+            style={{ width: `${stepPct}%` }}
+          />
+        </div>
+
+        <div className="mt-2 flex items-center justify-between font-metric text-[11px] text-[#A1A1AA]">
+          <span>{(activitySummary?.today.distance_km ?? 0).toFixed(2)} km</span>
+          <span>{activitySummary?.today.active_kcal ?? 0} kcal burn</span>
+          <span>7d avg: {(activitySummary?.avg_7d_steps ?? 0).toLocaleString()}</span>
+        </div>
+
+        <div className="mt-3.5 grid grid-cols-2 gap-2">
+          <Link
+            href="/activity"
+            className="flex items-center justify-center gap-1.5 rounded-xl bg-[#FF2E4C] px-3 py-2.5 text-xs font-bold uppercase tracking-[0.12em] text-[#FAFAFA] transition-colors hover:bg-[#E11D48]"
+          >
+            <Activity className="h-3.5 w-3.5" />
+            <span>Live Tracker</span>
+          </Link>
+
+          <Link
+            href="/activity#sync"
+            className="flex items-center justify-center gap-1.5 rounded-xl border border-[#222228] bg-[#18181C] px-3 py-2.5 text-xs font-semibold text-[#FAFAFA] transition-colors hover:border-[#FF2E4C]/50"
+          >
+            <span>Auto-Sync / Log</span>
+            <ArrowRight className="h-3.5 w-3.5 text-[#FF2E4C]" />
+          </Link>
+        </div>
       </section>
 
       {/* Today's Session Card (Live Split / Active Session) */}

@@ -335,3 +335,33 @@ def aggregate_strength_progression(sets: list[dict[str, Any]]) -> list[dict[str,
         )
     )
     return results
+
+
+def estimate_activity_metrics(
+    steps: int,
+    weight_kg: float = 70.0,
+    height_cm: float = 175.0,
+    distance_km: float | None = None,
+    active_kcal: int | None = None,
+) -> dict[str, int | float]:
+    """Deterministically estimate distance (km) and active calories from steps and biometrics."""
+    safe_steps = max(0, int(steps))
+    safe_weight = float(weight_kg) if weight_kg and weight_kg > 0 else 70.0
+    safe_height = float(height_cm) if height_cm and height_cm > 0 else 175.0
+
+    stride_km = (safe_height * 0.415) / 100000.0
+    resolved_distance = (
+        round(max(0.0, float(distance_km)), 2)
+        if distance_km is not None
+        else round(safe_steps * stride_km, 2)
+    )
+    resolved_kcal = (
+        max(0, int(round(active_kcal)))
+        if active_kcal is not None
+        else max(0, int(round(safe_steps * 0.04 * (safe_weight / 70.0))))
+    )
+    return {
+        "steps": safe_steps,
+        "distance_km": resolved_distance,
+        "active_kcal": resolved_kcal,
+    }

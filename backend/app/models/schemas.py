@@ -12,6 +12,7 @@ MealSource = Literal["vision", "text", "staple"]
 MealConfidence = Literal["high", "medium", "low"]
 PoseTag = Literal["front", "side", "back", "other"]
 CoachRole = Literal["user", "assistant"]
+ActivitySource = Literal["live_sensor", "manual", "apple_health", "android_sync"]
 
 
 class ProfileUpsertRequest(BaseModel):
@@ -393,3 +394,77 @@ class WeeklyCheckinResponse(BaseModel):
 class ApplyCheckinResponse(BaseModel):
     checkin: WeeklyCheckinResponse
     profile: ProfileResponse
+
+
+# ============================================================================
+# ACTIVITY — LIVE STEP TRACKING & HEALTH WEBHOOK SYNC
+# ============================================================================
+
+
+class DailyActivityResponse(BaseModel):
+    id: str | None = None
+    user_id: str | None = None
+    activity_date: date
+    steps: int
+    distance_km: float
+    active_kcal: int
+    active_minutes: int
+    source: ActivitySource
+    updated_at: datetime | None = None
+    created_at: datetime | None = None
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class ActivitySummaryResponse(BaseModel):
+    today: DailyActivityResponse
+    daily_step_goal: int
+    avg_7d_steps: int
+    streak_days: int
+    history: list[DailyActivityResponse]
+
+
+class ActivityLogRequest(BaseModel):
+    steps: int = Field(..., ge=0, le=200000)
+    distance_km: float | None = Field(default=None, ge=0, le=500)
+    active_kcal: int | None = Field(default=None, ge=0, le=20000)
+    active_minutes: int | None = Field(default=None, ge=0, le=1440)
+    mode: Literal["add", "set"] = "add"
+    source: Literal["live_sensor", "manual"] = "live_sensor"
+    activity_date: date | None = None
+
+
+class StepGoalUpdateRequest(BaseModel):
+    daily_step_goal: int = Field(..., ge=1000, le=50000)
+
+
+class StepGoalResponse(BaseModel):
+    daily_step_goal: int
+
+
+class ActivitySyncConfigResponse(BaseModel):
+    sync_token: str
+    daily_step_goal: int
+
+
+class ActivitySyncTokenRotateResponse(BaseModel):
+    sync_token: str
+
+
+class ActivityWebhookRequest(BaseModel):
+    steps: int = Field(..., ge=0, le=200000)
+    distance_km: float | None = Field(default=None, ge=0, le=500)
+    active_kcal: int | None = Field(default=None, ge=0, le=20000)
+    active_minutes: int | None = Field(default=None, ge=0, le=1440)
+    source: Literal["apple_health", "android_sync"] = "apple_health"
+    activity_date: date | None = None
+    force_set: bool = False
+
+
+class ActivityWebhookResponse(BaseModel):
+    status: Literal["synced"] = "synced"
+    activity_date: date
+    steps: int
+    distance_km: float
+    active_kcal: int
+    source: Literal["apple_health", "android_sync"]

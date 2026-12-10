@@ -1,10 +1,15 @@
 import { supabase } from "@/lib/supabase";
 import type {
   ActiveWorkoutSession,
+  ActivityLogPayload,
+  ActivitySummary,
+  ActivitySyncConfig,
+  ActivityWebhookResult,
   ApplyCheckinResult,
   CoachChatResult,
   CoachMessage,
   CompleteSessionPayload,
+  DailyActivityDay,
   DailyDietSummary,
   ExerciseTarget,
   GenerateSplitPayload,
@@ -30,7 +35,7 @@ import type {
   WorkoutTemplate,
 } from "@/lib/types";
 
-function resolveApiBaseUrl(): string {
+export function resolveApiBaseUrl(): string {
   const configured = (
     process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000"
   ).replace(/\/+$/, "");
@@ -394,4 +399,84 @@ export function applyWeeklyCheckin(
     `/api/coach/checkins/${checkinId}/apply`,
     { method: "POST" }
   );
+}
+
+export function getActivitySummary(days: number = 14): Promise<ActivitySummary> {
+  return apiFetch<ActivitySummary>(`/api/activity/summary?days=${days}`, {
+    method: "GET",
+  });
+}
+
+export function logActivity(
+  payload: ActivityLogPayload
+): Promise<DailyActivityDay> {
+  return apiFetch<DailyActivityDay>("/api/activity/log", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateStepGoal(
+  daily_step_goal: number
+): Promise<{ daily_step_goal: number }> {
+  return apiFetch<{ daily_step_goal: number }>("/api/activity/goal", {
+    method: "PUT",
+    body: JSON.stringify({ daily_step_goal }),
+  });
+}
+
+export function getActivitySyncConfig(): Promise<ActivitySyncConfig> {
+  return apiFetch<ActivitySyncConfig>("/api/activity/sync-config", {
+    method: "GET",
+  });
+}
+
+export function rotateActivitySyncToken(): Promise<{ sync_token: string }> {
+  return apiFetch<{ sync_token: string }>("/api/activity/sync-token/rotate", {
+    method: "POST",
+  });
+}
+
+export async function sendTestWebhookSync(
+  token: string,
+  steps: number = 100,
+  source: "apple_health" | "android_sync" = "apple_health"
+): Promise<ActivityWebhookResult> {
+  const apiBaseUrl = resolveApiBaseUrl();
+  let response: Response;
+  try {
+    response = await fetch(`${apiBaseUrl}/api/activity/webhook`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Sync-Token": token,
+      },
+      body: JSON.stringify({ steps, source }),
+      cache: "no-store",
+    });
+  } catch {
+    throw new ApiError(
+      0,
+      `Unable to reach VANTYX API at ${apiBaseUrl}. Ensure the backend server is running.`
+    );
+  }
+
+  const text = await response.text();
+  let parsed: unknown = null;
+  if (text) {
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      parsed = text;
+    }
+  }
+
+  if (!response.ok) {
+    throw new ApiError(
+      response.status,
+      extractErrorDetail(parsed, `Webhook sync failed with status ${response.status}`)
+    );
+  }
+
+  return parsed as ActivityWebhookResult;
 }

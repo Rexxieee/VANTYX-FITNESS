@@ -137,6 +137,7 @@ def build_coach_context_snapshot(
     meal_logs: list[dict[str, Any]],
     weighins: list[dict[str, Any]],
     latest_checkin: dict[str, Any] | None,
+    daily_activity: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Assemble a compact, token-efficient 14-day JSON context snapshot for Gemini coaching."""
     p = profile or {}
@@ -276,7 +277,7 @@ def build_coach_context_snapshot(
             "applied": bool(latest_checkin.get("applied")),
         }
 
-    return {
+    snapshot: dict[str, Any] = {
         "profile": profile_summary,
         "active_split": active_split,
         "recent_workouts": recent_workouts[:10],
@@ -284,3 +285,50 @@ def build_coach_context_snapshot(
         "weight_trend": weight_trend,
         "latest_checkin": checkin_summary,
     }
+
+    if daily_activity is not None:
+        sorted_activity = sorted(
+            daily_activity,
+            key=lambda row: str(row.get("activity_date") or ""),
+        )
+        today_iso = date.today().isoformat()
+        cutoff_7d_iso = (date.today() - timedelta(days=6)).isoformat()
+
+        today_row = next(
+            (
+                row
+                for row in sorted_activity
+                if str(row.get("activity_date") or "")[:10] == today_iso
+            ),
+            None,
+        )
+        today_steps = int(today_row.get("steps") or 0) if today_row else 0
+
+        recent_7d_steps = [
+            int(row.get("steps") or 0)
+            for row in sorted_activity
+            if str(row.get("activity_date") or "")[:10] >= cutoff_7d_iso
+        ]
+        avg_7d_steps = (
+            round(sum(recent_7d_steps) / len(recent_7d_steps))
+            if recent_7d_steps
+            else 0
+        )
+
+        snapshot["activity_14d"] = {
+            "today_steps": today_steps,
+            "avg_7d_steps": avg_7d_steps,
+            "daily_step_goal": int(p.get("daily_step_goal") or 8000),
+            "recent_days": [
+                {
+                    "date": str(row.get("activity_date") or "")[:10],
+                    "steps": int(row.get("steps") or 0),
+                    "distance_km": round(float(row.get("distance_km") or 0.0), 2),
+                    "active_kcal": int(row.get("active_kcal") or 0),
+                    "source": row.get("source"),
+                }
+                for row in sorted_activity[-14:]
+            ],
+        }
+
+    return snapshot

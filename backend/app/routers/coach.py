@@ -103,6 +103,20 @@ def _fetch_14d_user_data(user_id: str) -> dict[str, Any]:
     )
     latest_checkin = checkin_res.data[0] if checkin_res.data else None
 
+    daily_activity: list[dict[str, Any]] = []
+    try:
+        activity_res = (
+            supabase.table("daily_activity")
+            .select("activity_date, steps, distance_km, active_kcal, active_minutes, source")
+            .eq("user_id", user_id)
+            .gte("activity_date", cutoff_14d)
+            .order("activity_date", desc=False)
+            .execute()
+        )
+        daily_activity = activity_res.data or []
+    except Exception:
+        daily_activity = []
+
     return {
         "profile": profile,
         "templates": templates,
@@ -111,6 +125,7 @@ def _fetch_14d_user_data(user_id: str) -> dict[str, Any]:
         "meal_logs": meal_logs,
         "weighins": weighins,
         "latest_checkin": latest_checkin,
+        "daily_activity": daily_activity,
     }
 
 
@@ -155,6 +170,7 @@ def send_coach_chat(
         meal_logs=data["meal_logs"],
         weighins=data["weighins"],
         latest_checkin=data["latest_checkin"],
+        daily_activity=data["daily_activity"],
     )
 
     history_res = (
@@ -295,6 +311,7 @@ def generate_weekly_checkin(
         meal_logs=data["meal_logs"],
         weighins=data["weighins"],
         latest_checkin=data["latest_checkin"],
+        daily_activity=data["daily_activity"],
     )
 
     ai_report = generate_weekly_checkin_report(

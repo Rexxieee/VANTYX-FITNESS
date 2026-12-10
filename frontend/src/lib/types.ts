@@ -21,6 +21,12 @@ export type PoseTag = "front" | "side" | "back" | "other";
 
 export type CoachRole = "user" | "assistant";
 
+export type ActivitySource =
+  | "live_sensor"
+  | "manual"
+  | "apple_health"
+  | "android_sync";
+
 export interface Profile {
   id: string;
   full_name: string | null;
@@ -342,4 +348,49 @@ export interface WeeklyCheckin {
 export interface ApplyCheckinResult {
   checkin: WeeklyCheckin;
   profile: Profile;
+}
+
+export interface DailyActivityDay {
+  id?: string | null;
+  user_id?: string | null;
+  activity_date: string;
+  steps: number;
+  distance_km: number;
+  active_kcal: number;
+  active_minutes: number;
+  source: ActivitySource;
+  updated_at?: string | null;
+  created_at?: string | null;
+}
+
+export interface ActivitySummary {
+  today: DailyActivityDay;
+  daily_step_goal: number;
+  avg_7d_steps: number;
+  streak_days: number;
+  history: DailyActivityDay[];
+}
+
+export interface ActivityLogPayload {
+  steps: number;
+  distance_km?: number;
+  active_kcal?: number;
+  active_minutes?: number;
+  mode?: "add" | "set";
+  source?: "live_sensor" | "manual";
+  activity_date?: string;
+}
+
+export interface ActivitySyncConfig {
+  sync_token: string;
+  daily_step_goal: number;
+}
+
+export interface ActivityWebhookResult {
+  status: "synced";
+  activity_date: string;
+  steps: number;
+  distance_km: number;
+  active_kcal: number;
+  source: "apple_health" | "android_sync";
 }
