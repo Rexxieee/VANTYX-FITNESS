@@ -21,6 +21,7 @@ import type {
   Profile,
   ProfileUpsertPayload,
   ProgressPhoto,
+  ReminderStatus,
   SessionSummary,
   StapleFood,
   StapleFoodCreatePayload,
@@ -405,6 +406,24 @@ export function getActivitySummary(days: number = 14): Promise<ActivitySummary> 
   return apiFetch<ActivitySummary>(`/api/activity/summary?days=${days}`, {
     method: "GET",
   });
+}
+
+export function getReminderStatus(
+  targetDate?: string,
+  localHour?: number
+): Promise<ReminderStatus> {
+  const params = new URLSearchParams();
+  if (targetDate) {
+    params.set("target_date", targetDate);
+  }
+  if (typeof localHour === "number" && Number.isInteger(localHour)) {
+    params.set("local_hour", String(localHour));
+  }
+  const query = params.toString();
+  return apiFetch<ReminderStatus>(
+    `/api/reminders/status${query ? `?${query}` : ""}`,
+    { method: "GET" }
+  );
 }
 
 export function logActivity(

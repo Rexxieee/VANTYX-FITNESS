@@ -13,6 +13,7 @@ MealConfidence = Literal["high", "medium", "low"]
 PoseTag = Literal["front", "side", "back", "other"]
 CoachRole = Literal["user", "assistant"]
 ActivitySource = Literal["live_sensor", "manual", "apple_health", "android_sync"]
+ReminderCategory = Literal["gym", "weigh_in", "protein", "weekly_checkin"]
 
 
 class ProfileUpsertRequest(BaseModel):
@@ -468,3 +469,29 @@ class ActivityWebhookResponse(BaseModel):
     distance_km: float
     active_kcal: int
     source: Literal["apple_health", "android_sync"]
+
+
+# ============================================================================
+# REMINDERS — CONDITIONAL "HAVEN'T STARTED YET" STATUS
+# ============================================================================
+
+
+class PendingReminderItem(BaseModel):
+    key: ReminderCategory
+    title: str
+    description: str
+    route: str
+    cta_label: str
+
+
+class ReminderStatusResponse(BaseModel):
+    date: date
+    gym_started: bool
+    weigh_in_logged: bool
+    protein_on_track: bool
+    weekly_checkin_done: bool
+    weekly_checkin_due: bool
+    protein_logged_g: float
+    protein_target_g: int
+    meals_logged_count: int
+    pending_items: list[PendingReminderItem]

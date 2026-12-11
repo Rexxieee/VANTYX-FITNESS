@@ -394,3 +394,30 @@ export interface ActivityWebhookResult {
   active_kcal: number;
   source: "apple_health" | "android_sync";
 }
+
+export type ReminderCategory =
+  | "gym"
+  | "weigh_in"
+  | "protein"
+  | "weekly_checkin";
+
+export interface PendingReminderItem {
+  key: ReminderCategory;
+  title: string;
+  description: string;
+  route: string;
+  cta_label: string;
+}
+
+export interface ReminderStatus {
+  date: string;
+  gym_started: boolean;
+  weigh_in_logged: boolean;
+  protein_on_track: boolean;
+  weekly_checkin_done: boolean;
+  weekly_checkin_due: boolean;
+  protein_logged_g: number;
+  protein_target_g: number;
+  meals_logged_count: number;
+  pending_items: PendingReminderItem[];
+}

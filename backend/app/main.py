@@ -4,7 +4,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
-from app.routers import activity, coach, diet, profile, progress, staples, workouts
+from app.routers import activity, coach, diet, profile, progress, reminders, staples, workouts
 
 if not logging.getLogger().handlers:
     logging.basicConfig(level=logging.INFO)
@@ -43,3 +43,4 @@ app.include_router(diet.router)
 app.include_router(progress.router)
 app.include_router(coach.router)
 app.include_router(activity.router)
+app.include_router(reminders.router)

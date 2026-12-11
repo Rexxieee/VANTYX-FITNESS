@@ -7,6 +7,7 @@ import {
   Activity,
   AlertTriangle,
   ArrowRight,
+  Bell,
   BookOpen,
   Bot,
   Camera,
@@ -26,6 +27,7 @@ import {
   getActivitySummary,
   getDailyDietSummary,
   getProfile,
+  getReminderStatus,
   getStaples,
   getWeeklyCheckins,
   getWeighIns,
@@ -33,6 +35,14 @@ import {
   getWorkoutTemplates,
   logWeighIn,
 } from "@/lib/api";
+import {
+  DEFAULT_REMINDER_SETTINGS,
+  dispatchPendingBrowserNotifications,
+  filterVisiblePendingItems,
+  getTodayLocalIso,
+  loadReminderSettings,
+  type ReminderSettings,
+} from "@/lib/reminders";
 import { supabase } from "@/lib/supabase";
 import type {
   ActiveWorkoutSession,
@@ -40,6 +50,7 @@ import type {
   DailyDietSummary,
   Goal,
   Profile,
+  ReminderStatus,
   StapleFood,
   WeeklyCheckin,
   WeighInSummary,
@@ -55,14 +66,6 @@ const GOAL_LABELS: Record<Goal, string> = {
   lean_bulk: "LEAN BULK",
   recomp: "RECOMP",
 };
-
-function getTodayLocalIso(): string {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, "0");
-  const d = String(now.getDate()).padStart(2, "0");
-  return `${y}-${m}-${d}`;
-}
 
 function formatTodayDate(): string {
   return new Intl.DateTimeFormat("en-US", {
@@ -170,6 +173,12 @@ export default function TodayDashboardPage() {
   );
   const [activitySummary, setActivitySummary] =
     useState<ActivitySummary | null>(null);
+  const [reminderStatus, setReminderStatus] = useState<ReminderStatus | null>(
+    null
+  );
+  const [reminderSettings, setReminderSettings] = useState<ReminderSettings>(
+    DEFAULT_REMINDER_SETTINGS
+  );
 
   // Quick Morning Weigh-In state
   const [quickWeight, setQuickWeight] = useState("");
@@ -196,6 +205,7 @@ export default function TodayDashboardPage() {
       historyResult,
       checkinsResult,
       activityResult,
+      reminderResult,
     ] = await Promise.allSettled([
       getProfile(),
       getStaples(),
@@ -206,6 +216,7 @@ export default function TodayDashboardPage() {
       getWorkoutHistory(),
       getWeeklyCheckins(1),
       getActivitySummary(7),
+      getReminderStatus(getTodayLocalIso(), new Date().getHours()),
     ]);
 
     if (staplesResult.status === "fulfilled") {
@@ -239,6 +250,9 @@ export default function TodayDashboardPage() {
     if (activityResult.status === "fulfilled") {
       setActivitySummary(activityResult.value);
     }
+    if (reminderResult.status === "fulfilled") {
+      setReminderStatus(reminderResult.value);
+    }
 
     if (profileResult.status === "fulfilled") {
       setProfile(profileResult.value);
@@ -270,6 +284,16 @@ export default function TodayDashboardPage() {
   }, [router]);
 
   useEffect(() => {
+    setReminderSettings(loadReminderSettings());
+  }, []);
+
+  useEffect(() => {
+    if (reminderStatus) {
+      dispatchPendingBrowserNotifications(reminderStatus, reminderSettings);
+    }
+  }, [reminderStatus, reminderSettings]);
+
+  useEffect(() => {
     loadDashboard();
   }, [loadDashboard]);
 
@@ -284,6 +308,9 @@ export default function TodayDashboardPage() {
     setIsEditingProfile(false);
     getDailyDietSummary()
       .then((summary) => setDietSummary(summary))
+      .catch(() => {});
+    getReminderStatus(todayIso, new Date().getHours())
+      .then((nextStatus) => setReminderStatus(nextStatus))
       .catch(() => {});
     if (!staplesLoaded) {
       getStaples()
@@ -313,6 +340,9 @@ export default function TodayDashboardPage() {
       const updated = await getWeighIns(14);
       setWeighInSummary(updated);
       setEditingWeighIn(false);
+      getReminderStatus(todayIso, new Date().getHours())
+        .then((nextStatus) => setReminderStatus(nextStatus))
+        .catch(() => {});
     } catch (err) {
       setWeighInError(
         err instanceof ApiError ? err.detail : "Failed to save weigh-in."
@@ -412,6 +442,20 @@ export default function TodayDashboardPage() {
     Math.round((todaySteps / Math.max(stepGoal, 1)) * 100)
   );
   const stepGoalHit = todaySteps >= stepGoal;
+  const visiblePendingReminders = reminderStatus
+    ? filterVisiblePendingItems(reminderStatus, reminderSettings)
+    : [];
+
+  function focusWeighInInput() {
+    const card = document.getElementById("morning-weighin");
+    card?.scrollIntoView({ behavior: "smooth", block: "center" });
+    window.setTimeout(() => {
+      const input = document.getElementById("morning-weighin-input");
+      if (input instanceof HTMLInputElement) {
+        input.focus();
+      }
+    }, 250);
+  }
 
   return (
     <div className="space-y-4 px-4 py-5">
@@ -440,16 +484,30 @@ export default function TodayDashboardPage() {
             href="/guide"
             aria-label="Open VANTYX Playbook Guide"
             title="VANTYX Playbook"
-            className="flex h-9 w-9 items-center justify-center rounded-xl border border-[#222228] bg-[#121215] text-[#A1A1AA] transition-colors hover:border-[#FF2E4C]/50 hover:text-[#FAFAFA]"
+            className="flex h-8 w-8 items-center justify-center rounded-xl border border-[#222228] bg-[#121215] text-[#A1A1AA] transition-colors hover:border-[#FF2E4C]/50 hover:text-[#FAFAFA]"
           >
             <BookOpen className="h-4 w-4" />
+          </Link>
+          <Link
+            href="/settings"
+            aria-label="Smart Reminders and Settings"
+            title="Smart Reminders & Settings"
+            className="relative flex h-8 w-8 items-center justify-center rounded-xl border border-[#222228] bg-[#121215] text-[#A1A1AA] transition-colors hover:border-[#FF2E4C]/50 hover:text-[#FAFAFA]"
+          >
+            <Bell className="h-4 w-4" />
+            {visiblePendingReminders.length > 0 && (
+              <span
+                aria-hidden="true"
+                className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-[#FF2E4C]"
+              />
+            )}
           </Link>
           <button
             type="button"
             onClick={() => setIsEditingProfile(true)}
             aria-label="Edit profile and targets"
             title="Edit profile"
-            className="flex h-9 w-9 items-center justify-center rounded-xl border border-[#222228] bg-[#121215] text-[#A1A1AA] transition-colors hover:border-[#FF2E4C]/50 hover:text-[#FAFAFA]"
+            className="flex h-8 w-8 items-center justify-center rounded-xl border border-[#222228] bg-[#121215] text-[#A1A1AA] transition-colors hover:border-[#FF2E4C]/50 hover:text-[#FAFAFA]"
           >
             <SlidersHorizontal className="h-4 w-4" />
           </button>
@@ -458,12 +516,83 @@ export default function TodayDashboardPage() {
             onClick={handleSignOut}
             aria-label="Sign out"
             title="Sign out"
-            className="flex h-9 w-9 items-center justify-center rounded-xl border border-[#222228] bg-[#121215] text-[#A1A1AA] transition-colors hover:border-[#FF2E4C]/50 hover:text-[#FF2E4C]"
+            className="flex h-8 w-8 items-center justify-center rounded-xl border border-[#222228] bg-[#121215] text-[#A1A1AA] transition-colors hover:border-[#FF2E4C]/50 hover:text-[#FF2E4C]"
           >
             <LogOut className="h-4 w-4" />
           </button>
         </div>
       </header>
+
+      {/* Conditional Smart Reminders Nudge (only shown when items haven't started yet) */}
+      {visiblePendingReminders.length > 0 && (
+        <section
+          aria-label="Pending daily reminders"
+          className="rounded-2xl border border-[#FF2E4C]/35 bg-[#121215] p-3.5"
+        >
+          <div className="mb-2.5 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Bell className="h-3.5 w-3.5 text-[#FF2E4C]" />
+              <h2 className="font-mono text-[10px] font-bold uppercase tracking-[0.16em] text-[#FAFAFA]">
+                Haven&apos;t Started Yet
+              </h2>
+              <span className="font-metric rounded bg-[#FF2E4C]/20 px-1.5 py-0.5 text-[10px] font-bold text-[#FF2E4C]">
+                {visiblePendingReminders.length}
+              </span>
+            </div>
+            <Link
+              href="/settings"
+              className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[#A1A1AA] hover:text-[#FAFAFA]"
+            >
+              Settings
+            </Link>
+          </div>
+
+          <div className="space-y-1.5">
+            {visiblePendingReminders.map((item) => {
+              const inner = (
+                <>
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span
+                      aria-hidden="true"
+                      className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#FF2E4C]"
+                    />
+                    <span className="truncate text-xs font-medium text-[#FAFAFA]">
+                      {item.title}
+                    </span>
+                  </div>
+                  <span className="inline-flex shrink-0 items-center gap-1 font-mono text-[10px] font-semibold uppercase tracking-wider text-[#FF2E4C]">
+                    <span>{item.cta_label}</span>
+                    <ArrowRight className="h-3 w-3" />
+                  </span>
+                </>
+              );
+
+              if (item.route === "/") {
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    onClick={focusWeighInInput}
+                    className="flex w-full items-center justify-between gap-2 rounded-xl border border-[#222228] bg-[#18181C] px-3 py-2 text-left transition-colors hover:border-[#FF2E4C]/50"
+                  >
+                    {inner}
+                  </button>
+                );
+              }
+
+              return (
+                <Link
+                  key={item.key}
+                  href={item.route}
+                  className="flex items-center justify-between gap-2 rounded-xl border border-[#222228] bg-[#18181C] px-3 py-2 transition-colors hover:border-[#FF2E4C]/50"
+                >
+                  {inner}
+                </Link>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {/* Daily Nutrition Targets Card (Live Synced) */}
       <section className="rounded-2xl border border-[#222228] bg-[#121215] p-5">
@@ -549,7 +678,10 @@ export default function TodayDashboardPage() {
       </section>
 
       {/* Morning Weigh-In Quick Card */}
-      <section className="rounded-2xl border border-[#222228] bg-[#121215] p-4">
+      <section
+        id="morning-weighin"
+        className="rounded-2xl border border-[#222228] bg-[#121215] p-4"
+      >
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Scale className="h-4 w-4 text-[#FF2E4C]" />
@@ -598,6 +730,7 @@ export default function TodayDashboardPage() {
         ) : (
           <form onSubmit={handleQuickWeighIn} className="mt-3 flex items-center gap-2">
             <input
+              id="morning-weighin-input"
               type="number"
               inputMode="decimal"
               step="0.1"
