@@ -1,8 +1,13 @@
+import logging
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
 from app.routers import activity, coach, diet, profile, progress, staples, workouts
+
+if not logging.getLogger().handlers:
+    logging.basicConfig(level=logging.INFO)
 
 app = FastAPI(title="VANTYX API", version="0.1.0")
 

@@ -2,6 +2,7 @@ import json
 import logging
 from typing import Any, Literal
 
+import httpx
 from google import genai
 from google.genai import types
 from pydantic import BaseModel, Field
@@ -9,6 +10,11 @@ from pydantic import BaseModel, Field
 from app.config import settings
 
 logger = logging.getLogger(__name__)
+logger.setLevel(logging.INFO)
+
+GEMINI_TIMEOUT_SECONDS = 70
+GEMINI_TIMEOUT_MS = GEMINI_TIMEOUT_SECONDS * 1000
+FALLBACK_ELIGIBLE_STATUS_CODES = frozenset({404, 429, 500, 503, 504})
 
 _genai_client: genai.Client | None = None
 
@@ -108,14 +114,115 @@ MEAL_ANALYZER_SYSTEM_INSTRUCTION = (
 
 
 def _get_genai_client() -> genai.Client | None:
-    """Lazily initialize the native Google GenAI client."""
+    """Lazily initialize the native Google GenAI client with generous request timeout."""
     global _genai_client
     api_key = settings.GEMINI_API_KEY.strip()
     if not api_key:
         return None
     if _genai_client is None:
-        _genai_client = genai.Client(api_key=api_key)
+        _genai_client = genai.Client(
+            api_key=api_key,
+            http_options=types.HttpOptions(timeout=GEMINI_TIMEOUT_MS),
+        )
     return _genai_client
+
+
+def _resolve_model_names() -> tuple[str, str]:
+    """Return configured (primary_model, fallback_model) honoring GEMINI_MODEL_PRIMARY."""
+    primary = (settings.GEMINI_MODEL_PRIMARY or "").strip() or "gemini-2.5-pro"
+    fallback = (settings.GEMINI_MODEL_FALLBACK or "").strip()
+    return primary, fallback
+
+
+def _with_default_timeout(
+    config: types.GenerateContentConfig | dict[str, Any] | None,
+) -> types.GenerateContentConfig | dict[str, Any]:
+    """Ensure every Gemini call configures a >=60s HTTP timeout."""
+    timeout_options = types.HttpOptions(timeout=GEMINI_TIMEOUT_MS)
+    if config is None:
+        return types.GenerateContentConfig(http_options=timeout_options)
+    if isinstance(config, dict):
+        if config.get("http_options") is None:
+            return {**config, "http_options": timeout_options}
+        return config
+    if getattr(config, "http_options", None) is None:
+        return config.model_copy(update={"http_options": timeout_options})
+    return config
+
+
+def _extract_status_code(exc: Exception) -> int | None:
+    """Extract an HTTP status code from a GenAI SDK or HTTP client exception if present."""
+    for attr in ("code", "status_code"):
+        val = getattr(exc, attr, None)
+        if isinstance(val, int) and not isinstance(val, bool):
+            return val
+        if isinstance(val, str) and val.isdigit():
+            return int(val)
+    return None
+
+
+def _is_fallback_eligible_error(exc: Exception) -> bool:
+    """Return True only for transient/quota/availability errors (429, 500, 503, 504, 404, timeout)."""
+    if isinstance(exc, (TimeoutError, httpx.TimeoutException)):
+        return True
+    if "timeout" in type(exc).__name__.lower():
+        return True
+    status_code = _extract_status_code(exc)
+    if status_code is not None:
+        return status_code in FALLBACK_ELIGIBLE_STATUS_CODES
+    return False
+
+
+def generate_with_fallback(
+    *,
+    client: Any,
+    feature: str,
+    contents: Any,
+    config: types.GenerateContentConfig | dict[str, Any] | None = None,
+) -> Any:
+    """Call Gemini primary model first and fall back to Flash only on transient/availability errors."""
+    primary_model, fallback_model = _resolve_model_names()
+    resolved_config = _with_default_timeout(config)
+
+    used_model = primary_model
+    used_fallback = False
+
+    try:
+        return client.models.generate_content(
+            model=primary_model,
+            contents=contents,
+            config=resolved_config,
+        )
+    except Exception as exc:
+        can_fallback = (
+            bool(fallback_model)
+            and fallback_model != primary_model
+            and _is_fallback_eligible_error(exc)
+        )
+        if not can_fallback:
+            raise
+
+        logger.warning(
+            "[VANTYX AI] feature=%s primary_model=%s failed (%s); retrying with fallback model=%s",
+            feature,
+            primary_model,
+            type(exc).__name__,
+            fallback_model,
+        )
+        used_model = fallback_model
+        used_fallback = True
+        return client.models.generate_content(
+            model=fallback_model,
+            contents=contents,
+            config=resolved_config,
+        )
+    finally:
+        logger.info(
+            "[VANTYX AI] feature=%s model=%s fallback=%s",
+            feature,
+            used_model,
+            used_fallback,
+        )
 
 
 def _ex(
@@ -423,7 +530,7 @@ def generate_workout_split(
     experience_level: str,
     focus_notes: str | None = None,
 ) -> tuple[list[dict[str, Any]], bool]:
-    """Generate a structured workout split using Gemini 2.5 Flash, with deterministic fallback."""
+    """Generate a structured workout split using Gemini Pro (Flash/deterministic fallback)."""
     client = _get_genai_client()
     if client is None:
         logger.warning("GEMINI_API_KEY is empty — using deterministic fallback workout split.")
@@ -455,8 +562,9 @@ def generate_workout_split(
     )
 
     try:
-        response = client.models.generate_content(
-            model="gemini-2.5-flash",
+        response = generate_with_fallback(
+            client=client,
+            feature="workout_split",
             contents=prompt,
             config=types.GenerateContentConfig(
                 response_mime_type="application/json",
@@ -563,8 +671,9 @@ def analyze_meal(
     contents.append(prompt_text)
 
     try:
-        response = client.models.generate_content(
-            model="gemini-2.5-flash",
+        response = generate_with_fallback(
+            client=client,
+            feature="meal_vision",
             contents=contents,
             config=types.GenerateContentConfig(
                 system_instruction=MEAL_ANALYZER_SYSTEM_INSTRUCTION,
@@ -642,8 +751,9 @@ def generate_coach_reply(
     )
 
     try:
-        response = client.models.generate_content(
-            model="gemini-2.5-flash",
+        response = generate_with_fallback(
+            client=client,
+            feature="coach_chat",
             contents=contents,
             config=types.GenerateContentConfig(
                 system_instruction=system_prompt,
@@ -733,8 +843,9 @@ def generate_weekly_checkin_report(
     )
 
     try:
-        response = client.models.generate_content(
-            model="gemini-2.5-flash",
+        response = generate_with_fallback(
+            client=client,
+            feature="weekly_checkin",
             contents=prompt,
             config=types.GenerateContentConfig(
                 system_instruction=WEEKLY_REPORT_SYSTEM_INSTRUCTION,

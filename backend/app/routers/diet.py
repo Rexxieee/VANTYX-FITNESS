@@ -148,7 +148,7 @@ async def analyze_meal_endpoint(
     photo: UploadFile | None = File(default=None),
     user_id: str = Depends(get_current_user),
 ) -> dict[str, Any]:
-    """Upload optional meal photo to private storage and estimate macros via Gemini 2.5 Flash."""
+    """Upload optional meal photo to private storage and estimate macros via Gemini Pro (Flash fallback)."""
     cleaned_desc = description.strip() if description else ""
     has_photo = photo is not None and bool(photo.filename)
 

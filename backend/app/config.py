@@ -11,6 +11,8 @@ class Settings(BaseSettings):
     SUPABASE_SERVICE_ROLE_KEY: str
     FRONTEND_URL: str = "http://localhost:3000"
     GEMINI_API_KEY: str = ""
+    GEMINI_MODEL_PRIMARY: str = "gemini-2.5-pro"
+    GEMINI_MODEL_FALLBACK: str = "gemini-2.5-flash"
     SUPABASE_JWT_SECRET: str = ""
 
     model_config = SettingsConfigDict(
