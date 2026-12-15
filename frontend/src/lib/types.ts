@@ -254,6 +254,48 @@ export interface DailyDietSummary {
   meals: MealLog[];
 }
 
+export type MealPlanMode = "full_day" | "eat_next";
+
+export interface MealPlanRequest {
+  mode?: MealPlanMode;
+  preferences?: string | null;
+  target_date?: string | null;
+}
+
+export interface MealPlanEntry {
+  id: string;
+  slot: string;
+  name: string;
+  timing: string;
+  portions: string;
+  calories: number;
+  protein_g: number;
+  carbs_g: number;
+  fat_g: number;
+  why_it_helps: string;
+}
+
+export interface GroceryListItem {
+  item: string;
+  quantity: string;
+  category: string;
+}
+
+export interface MealPlanResponse {
+  mode: MealPlanMode;
+  goal_label: string;
+  target_calories: number;
+  target_protein_g: number;
+  remaining_calories: number;
+  remaining_protein_g: number;
+  water_target_liters: number;
+  coach_tip: string;
+  meals: MealPlanEntry[];
+  fruits: MealPlanEntry[];
+  snacks: MealPlanEntry[];
+  grocery_list: GroceryListItem[];
+}
+
 export interface WeighInPoint {
   id: string;
   weigh_date: string;

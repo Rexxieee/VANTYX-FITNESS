@@ -49,8 +49,59 @@ class _MealAnalysisSchema(BaseModel):
     ai_notes: str = Field(..., min_length=1, max_length=400)
 
 
+GroceryCategory = Literal[
+    "Proteins",
+    "Carbs & Staples",
+    "Fruits & Hydration",
+    "Extras",
+]
+
+
+class _GeneratedMealPlanEntry(BaseModel):
+    id: str = Field(..., min_length=1, max_length=80)
+    slot: str = Field(..., min_length=1, max_length=40)
+    name: str = Field(..., min_length=1, max_length=160)
+    timing: str = Field(..., min_length=1, max_length=60)
+    portions: str = Field(..., min_length=1, max_length=240)
+    calories: int = Field(..., ge=0, le=5000)
+    protein_g: float = Field(..., ge=0, le=300)
+    carbs_g: float = Field(..., ge=0, le=600)
+    fat_g: float = Field(..., ge=0, le=200)
+    why_it_helps: str = Field(..., min_length=1, max_length=320)
+
+
+class _GeneratedGroceryListItem(BaseModel):
+    item: str = Field(..., min_length=1, max_length=120)
+    quantity: str = Field(..., min_length=1, max_length=120)
+    category: GroceryCategory
+
+
+class _GeneratedMealPlanSchema(BaseModel):
+    mode: Literal["full_day", "eat_next"]
+    goal_label: str = Field(..., min_length=1, max_length=80)
+    target_calories: int = Field(..., ge=0)
+    target_protein_g: float = Field(..., ge=0)
+    remaining_calories: int = Field(..., ge=0)
+    remaining_protein_g: float = Field(..., ge=0)
+    water_target_liters: float = Field(..., ge=1.0, le=10.0)
+    coach_tip: str = Field(..., min_length=1, max_length=500)
+    meals: list[_GeneratedMealPlanEntry]
+    fruits: list[_GeneratedMealPlanEntry]
+    snacks: list[_GeneratedMealPlanEntry]
+    grocery_list: list[_GeneratedGroceryListItem]
+
+
 class MealAnalysisError(Exception):
     """Raised when Gemini meal analysis is unavailable or fails."""
+
+    def __init__(self, message: str, status_code: int = 502) -> None:
+        super().__init__(message)
+        self.message = message
+        self.status_code = status_code
+
+
+class MealPlanError(Exception):
+    """Raised when Gemini meal plan generation is unavailable or fails."""
 
     def __init__(self, message: str, status_code: int = 502) -> None:
         super().__init__(message)
@@ -111,6 +162,37 @@ MEAL_ANALYZER_SYSTEM_INSTRUCTION = (
     "6. Set confidence to 'high' when portions are clearly specified or visible, 'medium' when oil/portion "
     "depth must be estimated, and 'low' if the photo or text is ambiguous."
 )
+
+MEAL_PLAN_SYSTEM_INSTRUCTION = (
+    "You are VANTYX's elite sports nutritionist building actionable daily meal, fruit, hydration, "
+    "and grocery blueprints.\n"
+    "Rules:\n"
+    "1. Prioritize practical, accessible real-world Nigerian and everyday high-protein gym staples: "
+    "boiled/scrambled eggs, grilled/baked chicken, lean stewed beef, grilled Titus/mackerel fish, "
+    "white or jollof rice, honey beans/moi-moi, boiled/roasted plantain, boiled yam, oats, roasted "
+    "groundnuts, plain/Greek yogurt, and low-fat/whole milk.\n"
+    "2. Give clear, everyday portions (cups, boiled eggs, palm-sized cuts, pieces, wraps, slices, "
+    "serving spoons) so the user knows exactly what to plate without guessing.\n"
+    "3. ALWAYS include a dedicated `fruits` array featuring practical, affordable fruits such as "
+    "banana, watermelon, orange, pawpaw, pineapple, apple, or cucumber with clear `timing` "
+    "(e.g., 'Pre-Workout', 'Hydration', 'Digestion', 'Post-Workout', 'Morning') and concise "
+    "`why_it_helps` micronutrient/performance benefits.\n"
+    "4. Strictly honor every user preference, budget note, pantry item, and food exclusion "
+    "(e.g., if the user says 'no fish', never include fish anywhere in meals, snacks, or grocery_list).\n"
+    "5. Keep calories and macros internally consistent (calories ~= protein_g*4 + carbs_g*4 + fat_g*9) "
+    "and ensure the combined blueprint closely hits the athlete's target (for full_day) or closes "
+    "their exact remaining gap (for eat_next).\n"
+    "6. Use unique, concise slug IDs on every MealPlanEntry (e.g., 'breakfast-1', 'lunch-1', "
+    "'dinner-1', 'fruit-1', 'snack-1') and group grocery_list items strictly into one of: "
+    "'Proteins', 'Carbs & Staples', 'Fruits & Hydration', or 'Extras'.\n"
+    "7. Keep `why_it_helps` and `coach_tip` crisp, direct, and practical (1–2 short sentences max)."
+)
+
+GOAL_LABELS: dict[str, str] = {
+    "lean_bulk": "Lean Bulk",
+    "cut": "Fat Loss Cut",
+    "recomp": "Body Recomp",
+}
 
 
 def _get_genai_client() -> genai.Client | None:
@@ -859,3 +941,215 @@ def generate_weekly_checkin_report(
     except Exception:
         logger.exception("Gemini weekly report failed — returning deterministic markdown summary.")
         return _build_fallback_checkin_report(metrics, profile)
+
+
+def _normalize_meal_plan_entries(
+    entries: list[_GeneratedMealPlanEntry],
+    *,
+    prefix: str,
+    default_slot: str,
+    seen_ids: set[str],
+) -> list[dict[str, Any]]:
+    """Normalize Gemini meal plan entries and guarantee unique IDs and clean numeric precision."""
+    normalized: list[dict[str, Any]] = []
+    for idx, entry in enumerate(entries, start=1):
+        raw_id = entry.id.strip()
+        entry_id = raw_id if raw_id and raw_id not in seen_ids else f"{prefix}-{idx}"
+        while entry_id in seen_ids:
+            entry_id = f"{prefix}-{idx}-{len(seen_ids) + 1}"
+        seen_ids.add(entry_id)
+
+        normalized.append(
+            {
+                "id": entry_id,
+                "slot": entry.slot.strip() or default_slot,
+                "name": entry.name.strip(),
+                "timing": entry.timing.strip() or "Anytime",
+                "portions": entry.portions.strip(),
+                "calories": max(0, int(round(entry.calories))),
+                "protein_g": round(max(0.0, float(entry.protein_g)), 1),
+                "carbs_g": round(max(0.0, float(entry.carbs_g)), 1),
+                "fat_g": round(max(0.0, float(entry.fat_g)), 1),
+                "why_it_helps": entry.why_it_helps.strip(),
+            }
+        )
+    return normalized
+
+
+def generate_meal_plan(
+    *,
+    mode: Literal["full_day", "eat_next"],
+    goal: str,
+    target_calories: int,
+    target_protein_g: float,
+    remaining_calories: int,
+    remaining_protein_g: float,
+    weight_kg: float | None = None,
+    target_carbs_g: float | None = None,
+    target_fat_g: float | None = None,
+    activity_level: str | None = None,
+    gym_days_per_week: int | None = None,
+    preferences: str | None = None,
+    logged_meals_today: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Generate a structured daily meal, fruit, hydration, and grocery plan via Gemini Pro (Flash fallback)."""
+    client = _get_genai_client()
+    if client is None:
+        logger.warning("GEMINI_API_KEY is empty — cannot run AI meal planner.")
+        raise MealPlanError(
+            "AI Meal Planner is unavailable (missing GEMINI_API_KEY).",
+            status_code=503,
+        )
+
+    normalized_goal = (goal or "recomp").strip().lower()
+    goal_label = GOAL_LABELS.get(
+        normalized_goal,
+        normalized_goal.replace("_", " ").title(),
+    )
+    resolved_weight = float(weight_kg) if weight_kg and weight_kg > 0 else 75.0
+    activity_bonus = 0.5 if activity_level in ("active", "very_active") else 0.3
+    baseline_water_l = round(
+        max(2.5, min(5.0, resolved_weight * 0.038 + activity_bonus)),
+        1,
+    )
+
+    cleaned_prefs = preferences.strip() if preferences else ""
+    prefs_line = (
+        f"- User Preferences / Budget / Pantry: {cleaned_prefs}\n"
+        if cleaned_prefs
+        else "- User Preferences / Budget / Pantry: None specified (keep practical, affordable Nigerian & gym staples).\n"
+    )
+    macro_split_line = ""
+    if target_carbs_g is not None and target_fat_g is not None:
+        macro_split_line = (
+            f"- Daily Carb / Fat Targets: {round(target_carbs_g, 1)}g carbs, "
+            f"{round(target_fat_g, 1)}g fat\n"
+        )
+
+    if mode == "eat_next":
+        logged_list = logged_meals_today or []
+        if logged_list:
+            logged_lines = ", ".join(
+                f"{str(m.get('meal_name') or 'Meal').strip()} ({int(m.get('kcal') or 0)} kcal, {round(float(m.get('protein_g') or 0.0), 1)}g P)"
+                for m in logged_list[:8]
+            )
+        else:
+            logged_lines = "Nothing logged yet today."
+
+        mode_instructions = (
+            "MODE: eat_next (What Should I Eat Next?)\n"
+            f"- Already Logged Today: {logged_lines}\n"
+            f"- Exact Remaining Today: {remaining_calories} kcal, {remaining_protein_g}g protein\n"
+            "Requirements for eat_next:\n"
+            "1. Generate 1 to 2 targeted meals in `meals` sized specifically to close today's exact remaining calories and protein without blowing past remaining calories.\n"
+            "2. Generate 1 targeted fruit pick in `fruits` (slot='Fruit') with clear timing and recovery/hydration benefit.\n"
+            "3. Optionally include 0 to 1 compact protein snack in `snacks` only if needed to finish the remaining protein gap.\n"
+            "4. If remaining calories are already <= 150 kcal and remaining protein <= 15g, recommend 1 light hydrating fruit plus a minimal lean protein top-up if protein remains, and acknowledge in `coach_tip` that today's targets are nearly complete.\n"
+            "5. Keep `grocery_list` either empty or focused strictly on the key ingredients needed for these next items.\n"
+        )
+    else:
+        mode_instructions = (
+            "MODE: full_day (Complete Daily Meal, Fruit & Market Blueprint)\n"
+            "Requirements for full_day:\n"
+            "1. Generate 3 complete meals in `meals` with slots 'Breakfast', 'Lunch', and 'Dinner'.\n"
+            "2. Generate 2 to 3 distinct fruits in `fruits` (slot='Fruit') such as banana, watermelon, orange, pawpaw, pineapple, apple, or cucumber, specifying exact timing (e.g., 'Pre-Workout', 'Hydration', 'Digestion', 'Post-Workout') and benefits.\n"
+            "3. Generate 1 to 2 high-protein snacks in `snacks` (slot='Snack') such as boiled eggs, roasted groundnuts + milk, plain/Greek yogurt, or grilled chicken/suya top-up.\n"
+            "4. Combined calories across meals + fruits + snacks should closely match the daily target calories (within ~100 kcal), and combined protein should hit the daily protein target.\n"
+            "5. Generate a practical 7-day Market / Grocery List in `grocery_list` (8 to 14 items) categorized into 'Proteins', 'Carbs & Staples', 'Fruits & Hydration', and 'Extras' with realistic weekly quantities.\n"
+        )
+
+    prompt = (
+        "Build a personalized VANTYX Meal & Fruit Plan JSON matching the required schema.\n"
+        "ATHLETE PROFILE:\n"
+        f"- Goal: {normalized_goal} ({goal_label})\n"
+        f"- Body Weight: {resolved_weight:.1f} kg{' (estimated default)' if not weight_kg else ''}\n"
+        f"- Activity Level: {activity_level or 'moderate'}"
+        + (f" ({gym_days_per_week} gym days/week)" if gym_days_per_week else "")
+        + "\n"
+        f"- Daily Target Calories: {target_calories} kcal\n"
+        f"- Daily Target Protein: {target_protein_g}g\n"
+        f"{macro_split_line}"
+        f"- Remaining Calories Today: {remaining_calories} kcal\n"
+        f"- Remaining Protein Today: {remaining_protein_g}g\n"
+        f"- Suggested Daily Water Baseline: ~{baseline_water_l} L\n"
+        f"{prefs_line}\n"
+        f"{mode_instructions}"
+    )
+
+    try:
+        response = generate_with_fallback(
+            client=client,
+            feature="meal_plan",
+            contents=prompt,
+            config=types.GenerateContentConfig(
+                system_instruction=MEAL_PLAN_SYSTEM_INSTRUCTION,
+                response_mime_type="application/json",
+                response_schema=_GeneratedMealPlanSchema,
+                temperature=0.35,
+            ),
+        )
+
+        parsed: _GeneratedMealPlanSchema | None = None
+        if getattr(response, "parsed", None) is not None:
+            parsed = _GeneratedMealPlanSchema.model_validate(response.parsed)
+        elif getattr(response, "text", None):
+            parsed = _GeneratedMealPlanSchema.model_validate_json(response.text)
+
+        if parsed is None:
+            raise ValueError("Gemini returned an empty meal plan response.")
+
+        seen_ids: set[str] = set()
+        meals = _normalize_meal_plan_entries(
+            parsed.meals,
+            prefix="meal",
+            default_slot="Meal",
+            seen_ids=seen_ids,
+        )
+        fruits = _normalize_meal_plan_entries(
+            parsed.fruits,
+            prefix="fruit",
+            default_slot="Fruit",
+            seen_ids=seen_ids,
+        )
+        snacks = _normalize_meal_plan_entries(
+            parsed.snacks,
+            prefix="snack",
+            default_slot="Snack",
+            seen_ids=seen_ids,
+        )
+        grocery_list = [
+            {
+                "item": g.item.strip(),
+                "quantity": g.quantity.strip(),
+                "category": g.category,
+            }
+            for g in parsed.grocery_list
+            if g.item.strip()
+        ]
+
+        water_target = round(float(parsed.water_target_liters), 1)
+        if water_target < 1.5 or water_target > 8.0:
+            water_target = baseline_water_l
+
+        return {
+            "mode": mode,
+            "goal_label": goal_label,
+            "target_calories": int(target_calories),
+            "target_protein_g": round(float(target_protein_g), 1),
+            "remaining_calories": max(0, int(remaining_calories)),
+            "remaining_protein_g": round(max(0.0, float(remaining_protein_g)), 1),
+            "water_target_liters": water_target,
+            "coach_tip": parsed.coach_tip.strip(),
+            "meals": meals,
+            "fruits": fruits,
+            "snacks": snacks,
+            "grocery_list": grocery_list,
+        }
+    except MealPlanError:
+        raise
+    except Exception as exc:
+        logger.exception("Gemini meal plan generation failed.")
+        raise MealPlanError(
+            "AI Meal Planner could not build your plan right now. Please try again in a moment.",
+            status_code=502,
+        ) from exc

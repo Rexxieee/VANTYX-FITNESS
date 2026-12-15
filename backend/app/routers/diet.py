@@ -12,8 +12,15 @@ from app.models.schemas import (
     MealAnalysisResponse,
     MealLogCreateRequest,
     MealLogResponse,
+    MealPlanRequest,
+    MealPlanResponse,
 )
-from app.services.gemini_ai import MealAnalysisError, analyze_meal
+from app.services.gemini_ai import (
+    MealAnalysisError,
+    MealPlanError,
+    analyze_meal,
+    generate_meal_plan,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -289,3 +296,108 @@ def delete_meal_log(
 
     supabase.table("meal_logs").delete().eq("id", meal_id).eq("user_id", user_id).execute()
     return {"deleted": True, "id": meal_id}
+
+
+def _resolve_target_date(raw_date: str | None) -> date:
+    """Parse an optional YYYY-MM-DD client date string or default to today."""
+    if not raw_date or not raw_date.strip():
+        return date.today()
+    try:
+        return date.fromisoformat(raw_date.strip())
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid target_date format. Expected YYYY-MM-DD.",
+        ) from exc
+
+
+@router.post("/meal-plan", response_model=MealPlanResponse)
+def generate_meal_plan_endpoint(
+    payload: MealPlanRequest,
+    user_id: str = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Generate a personalized meal, fruit, hydration, and grocery plan via Gemini 2.5 Pro."""
+    resolved_date = _resolve_target_date(payload.target_date)
+
+    profile_res = (
+        supabase.table("profiles")
+        .select(
+            "goal, weight_kg, target_kcal, target_protein_g, target_carbs_g, target_fat_g, activity_level, gym_days_per_week"
+        )
+        .eq("id", user_id)
+        .limit(1)
+        .execute()
+    )
+    profile = profile_res.data[0] if profile_res.data else {}
+
+    goal = str(profile.get("goal") or "recomp")
+    weight_kg = (
+        float(profile["weight_kg"])
+        if profile.get("weight_kg") is not None
+        else None
+    )
+    target_calories = int(profile.get("target_kcal") or 0) or 2200
+    raw_target_protein = profile.get("target_protein_g")
+    target_protein_g = (
+        round(float(raw_target_protein), 1)
+        if raw_target_protein is not None and float(raw_target_protein) > 0
+        else 150.0
+    )
+    target_carbs_g = (
+        round(float(profile["target_carbs_g"]), 1)
+        if profile.get("target_carbs_g") is not None
+        else None
+    )
+    target_fat_g = (
+        round(float(profile["target_fat_g"]), 1)
+        if profile.get("target_fat_g") is not None
+        else None
+    )
+
+    remaining_calories = target_calories
+    remaining_protein_g = target_protein_g
+    logged_meals_today: list[dict[str, Any]] = []
+
+    if payload.mode == "eat_next":
+        meals_res = (
+            supabase.table("meal_logs")
+            .select("meal_name, kcal, protein_g, carbs_g, fat_g")
+            .eq("user_id", user_id)
+            .eq("logged_date", resolved_date.isoformat())
+            .order("created_at", desc=True)
+            .execute()
+        )
+        logged_meals_today = meals_res.data or []
+        rollup = compute_daily_macro_summary(
+            logged_meals_today,
+            {
+                "target_kcal": target_calories,
+                "target_protein_g": target_protein_g,
+                "target_carbs_g": target_carbs_g or 0.0,
+                "target_fat_g": target_fat_g or 0.0,
+            },
+        )
+        remaining_calories = int(rollup["remaining"]["kcal"])
+        remaining_protein_g = round(float(rollup["remaining"]["protein_g"]), 1)
+
+    try:
+        return generate_meal_plan(
+            mode=payload.mode,
+            goal=goal,
+            target_calories=target_calories,
+            target_protein_g=target_protein_g,
+            remaining_calories=remaining_calories,
+            remaining_protein_g=remaining_protein_g,
+            weight_kg=weight_kg,
+            target_carbs_g=target_carbs_g,
+            target_fat_g=target_fat_g,
+            activity_level=profile.get("activity_level"),
+            gym_days_per_week=profile.get("gym_days_per_week"),
+            preferences=payload.preferences,
+            logged_meals_today=logged_meals_today,
+        )
+    except MealPlanError as exc:
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail=exc.message,
+        ) from exc

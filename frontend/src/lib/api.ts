@@ -18,6 +18,8 @@ import type {
   MealAnalysisPreview,
   MealLog,
   MealLogCreatePayload,
+  MealPlanRequest,
+  MealPlanResponse,
   Profile,
   ProfileUpsertPayload,
   ProgressPhoto,
@@ -220,6 +222,15 @@ export function deleteMealLog(
 ): Promise<{ deleted: boolean; id: string }> {
   return apiFetch<{ deleted: boolean; id: string }>(`/api/diet/meals/${mealId}`, {
     method: "DELETE",
+  });
+}
+
+export function generateMealPlan(
+  payload: MealPlanRequest
+): Promise<MealPlanResponse> {
+  return apiFetch<MealPlanResponse>("/api/diet/meal-plan", {
+    method: "POST",
+    body: JSON.stringify(payload),
   });
 }
 

@@ -274,6 +274,49 @@ class DailyDietSummaryResponse(BaseModel):
     meals: list[MealLogResponse]
 
 
+MealPlanMode = Literal["full_day", "eat_next"]
+
+
+class MealPlanRequest(BaseModel):
+    mode: MealPlanMode = "full_day"
+    preferences: str | None = Field(default=None, max_length=500)
+    target_date: str | None = None
+
+
+class MealPlanEntry(BaseModel):
+    id: str
+    slot: str
+    name: str
+    timing: str
+    portions: str
+    calories: int
+    protein_g: float
+    carbs_g: float
+    fat_g: float
+    why_it_helps: str
+
+
+class GroceryListItem(BaseModel):
+    item: str
+    quantity: str
+    category: str
+
+
+class MealPlanResponse(BaseModel):
+    mode: MealPlanMode
+    goal_label: str
+    target_calories: int
+    target_protein_g: float
+    remaining_calories: int
+    remaining_protein_g: float
+    water_target_liters: float
+    coach_tip: str
+    meals: list[MealPlanEntry]
+    fruits: list[MealPlanEntry]
+    snacks: list[MealPlanEntry]
+    grocery_list: list[GroceryListItem]
+
+
 # ============================================================================
 # PROGRESS — WEIGH-INS, STRENGTH ANALYTICS & PRIVATE PHOTOS
 # ============================================================================

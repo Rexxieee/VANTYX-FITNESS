@@ -13,6 +13,7 @@ import {
 import {
   AlertCircle,
   AlertTriangle,
+  CalendarRange,
   Camera,
   CheckCircle2,
   ChevronLeft,
@@ -31,14 +32,19 @@ import {
   getDailyDietSummary,
   getStaples,
 } from "@/lib/api";
+import { supabase } from "@/lib/supabase";
 import type {
   DailyDietSummary,
   MealAnalysisPreview,
+  MealPlanEntry,
   StapleFood,
 } from "@/lib/types";
 import { MealConfirmModal } from "@/components/diet/MealConfirmModal";
 import { MealLedger } from "@/components/diet/MealLedger";
+import { MealPlanSection } from "@/components/diet/MealPlanSection";
 import { StaplesGrid } from "@/components/diet/StaplesGrid";
+
+type DietTab = "log" | "plan";
 
 function toLocalIsoDate(d: Date): string {
   const year = d.getFullYear();
@@ -114,7 +120,9 @@ function CompactMacroBar({
 
 export default function DietPage() {
   const todayIso = toLocalIsoDate(new Date());
+  const [activeTab, setActiveTab] = useState<DietTab>("log");
   const [selectedDate, setSelectedDate] = useState<string>(todayIso);
+  const [userId, setUserId] = useState<string | null>(null);
 
   const [summary, setSummary] = useState<DailyDietSummary | null>(null);
   const [staples, setStaples] = useState<StapleFood[]>([]);
@@ -147,6 +155,19 @@ export default function DietPage() {
     const timer = setTimeout(() => setToast(null), 2800);
     return () => clearTimeout(timer);
   }, [toast]);
+
+  // Resolve authenticated user ID for user-scoped local meal plan persistence
+  useEffect(() => {
+    let active = true;
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      if (active) {
+        setUserId(session?.user?.id ?? null);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Clean up object URL on unmount / replacement
   useEffect(() => {
@@ -302,6 +323,37 @@ export default function DietPage() {
     }
   }
 
+  async function handleLogPlanEntry(entry: MealPlanEntry): Promise<boolean> {
+    try {
+      const noteParts = [
+        `${entry.slot}${entry.timing ? ` (${entry.timing})` : ""}`,
+        entry.portions,
+        entry.why_it_helps,
+      ].filter(Boolean);
+
+      await createMealLog({
+        logged_date: selectedDate,
+        meal_name: entry.name.slice(0, 200),
+        kcal: Math.max(0, Math.round(entry.calories)),
+        protein_g: Math.max(0, Math.round(entry.protein_g * 10) / 10),
+        carbs_g: Math.max(0, Math.round(entry.carbs_g * 10) / 10),
+        fat_g: Math.max(0, Math.round(entry.fat_g * 10) / 10),
+        source: "text",
+        ai_notes: noteParts.join(" · "),
+      });
+      await refreshSummary();
+      showToast(`+${Math.round(entry.calories)} kcal · ${entry.name}`);
+      return true;
+    } catch (err) {
+      showToast(
+        err instanceof ApiError
+          ? err.detail
+          : "Failed to log planned item."
+      );
+      return false;
+    }
+  }
+
   const isToday = selectedDate >= todayIso;
   const totals = summary?.totals ?? { kcal: 0, protein_g: 0, carbs_g: 0, fat_g: 0 };
   const targets = summary?.targets ?? { kcal: 0, protein_g: 0, carbs_g: 0, fat_g: 0 };
@@ -353,6 +405,38 @@ export default function DietPage() {
         </div>
       </header>
 
+      {/* 2-Tab Segmented Switcher */}
+      <nav
+        aria-label="Diet sections"
+        className="grid grid-cols-2 gap-1.5 rounded-2xl border border-[#222228] bg-[#121215] p-1.5"
+      >
+        <button
+          type="button"
+          onClick={() => setActiveTab("log")}
+          className={`flex items-center justify-center gap-1.5 rounded-xl py-2.5 text-xs font-semibold transition-colors ${
+            activeTab === "log"
+              ? "bg-[#FF2E4C] text-[#FAFAFA]"
+              : "text-[#A1A1AA] hover:text-[#FAFAFA]"
+          }`}
+        >
+          <Camera className="h-3.5 w-3.5" />
+          <span>Log &amp; Vision</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab("plan")}
+          className={`flex items-center justify-center gap-1.5 rounded-xl py-2.5 text-xs font-semibold transition-colors ${
+            activeTab === "plan"
+              ? "bg-[#FF2E4C] text-[#FAFAFA]"
+              : "text-[#A1A1AA] hover:text-[#FAFAFA]"
+          }`}
+        >
+          <CalendarRange className="h-3.5 w-3.5" />
+          <span>Meal Plan</span>
+        </button>
+      </nav>
+
       {/* Instant Toast Feedback */}
       {toast && (
         <div className="flex items-center gap-2 rounded-xl border border-[#22C55E]/35 bg-[#22C55E]/15 px-3.5 py-2.5 text-xs font-medium text-[#FAFAFA]">
@@ -388,6 +472,13 @@ export default function DietPage() {
             <span>Retry</span>
           </button>
         </div>
+      ) : activeTab === "plan" ? (
+        <MealPlanSection
+          userId={userId}
+          selectedDate={selectedDate}
+          summary={summary}
+          onLogEntry={handleLogPlanEntry}
+        />
       ) : (
         <>
           {/* Live Macro HUD Card */}
