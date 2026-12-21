@@ -137,11 +137,11 @@ export function ProfileForm({
     <section className="px-4 py-6">
       <div className="mb-6 flex items-center justify-between">
         <div className="flex items-center gap-3">
-          {isEditing && onCancel ? (
+          {onCancel ? (
             <button
               type="button"
               onClick={onCancel}
-              aria-label="Back to Today Dashboard"
+              aria-label="Cancel calibration"
               className="flex h-9 w-9 items-center justify-center rounded-xl border border-[#222228] bg-[#121215] text-[#FAFAFA] transition-colors hover:border-[#FF2E4C]/60"
             >
               <ArrowLeft className="h-4 w-4" />
@@ -197,7 +197,7 @@ export function ProfileForm({
               <input
                 id="weight_kg"
                 type="number"
-                step="0.1"
+                step="0.01"
                 min="20"
                 max="300"
                 required
@@ -218,7 +218,7 @@ export function ProfileForm({
               <input
                 id="height_cm"
                 type="number"
-                step="0.5"
+                step="0.1"
                 min="100"
                 max="250"
                 required

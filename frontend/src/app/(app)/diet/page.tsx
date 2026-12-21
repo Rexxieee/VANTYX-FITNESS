@@ -27,6 +27,7 @@ import {
 import {
   ApiError,
   analyzeMeal,
+  cleanupUnconfirmedMealPhoto,
   createMealLog,
   deleteMealLog,
   getDailyDietSummary,
@@ -36,6 +37,7 @@ import { supabase } from "@/lib/supabase";
 import type {
   DailyDietSummary,
   MealAnalysisPreview,
+  MealLog,
   MealPlanEntry,
   StapleFood,
 } from "@/lib/types";
@@ -127,7 +129,10 @@ export default function DietPage() {
   const [summary, setSummary] = useState<DailyDietSummary | null>(null);
   const [staples, setStaples] = useState<StapleFood[]>([]);
   const [loading, setLoading] = useState(true);
+  const [syncingDate, setSyncingDate] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const loadSeqRef = useRef(0);
+  const hasLoadedOnceRef = useRef(false);
 
   // AI Meal Scanner state
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -179,21 +184,30 @@ export default function DietPage() {
   }, [photoLocalPreview]);
 
   const loadDietData = useCallback(async (dateStr: string) => {
-    setLoading(true);
+    const seq = ++loadSeqRef.current;
+    if (!hasLoadedOnceRef.current) {
+      setLoading(true);
+    } else {
+      setSyncingDate(true);
+    }
     setError(null);
 
     const [summaryRes, staplesRes] = await Promise.allSettled([
       getDailyDietSummary(dateStr),
-      getStaples(),
+      hasLoadedOnceRef.current ? Promise.resolve(null) : getStaples(),
     ]);
 
-    if (staplesRes.status === "fulfilled") {
+    if (seq !== loadSeqRef.current) return;
+
+    if (staplesRes.status === "fulfilled" && staplesRes.value !== null) {
       setStaples(staplesRes.value);
     }
 
     if (summaryRes.status === "fulfilled") {
       setSummary(summaryRes.value);
+      hasLoadedOnceRef.current = true;
       setLoading(false);
+      setSyncingDate(false);
       return;
     }
 
@@ -202,6 +216,7 @@ export default function DietPage() {
       reason instanceof Error ? reason.message : "Failed to load Diet Hub."
     );
     setLoading(false);
+    setSyncingDate(false);
   }, []);
 
   useEffect(() => {
@@ -283,13 +298,26 @@ export default function DietPage() {
     showToast(`Logged ${loggedName}`);
   }
 
+  function handleCancelMealConfirm() {
+    if (analysisPreview?.photo_path) {
+      void cleanupUnconfirmedMealPhoto(analysisPreview.photo_path).catch(
+        () => {}
+      );
+    }
+    setAnalysisPreview(null);
+  }
+
   async function handleQuickLogStaple(staple: StapleFood, multiplier: number) {
     setLoggingStapleId(staple.id);
     try {
       const labelSuffix = multiplier === 1 ? "" : ` (${multiplier}×)`;
+      const safeBaseName = staple.name.slice(
+        0,
+        Math.max(1, 200 - labelSuffix.length)
+      );
       await createMealLog({
         logged_date: selectedDate,
-        meal_name: `${staple.name}${labelSuffix}`,
+        meal_name: `${safeBaseName}${labelSuffix}`,
         kcal: Math.round(staple.kcal * multiplier),
         protein_g: Math.round(staple.protein_g * multiplier * 10) / 10,
         carbs_g: Math.round(staple.carbs_g * multiplier * 10) / 10,
@@ -323,7 +351,9 @@ export default function DietPage() {
     }
   }
 
-  async function handleLogPlanEntry(entry: MealPlanEntry): Promise<boolean> {
+  async function handleLogPlanEntry(
+    entry: MealPlanEntry
+  ): Promise<MealLog | null> {
     try {
       const noteParts = [
         `${entry.slot}${entry.timing ? ` (${entry.timing})` : ""}`,
@@ -331,7 +361,7 @@ export default function DietPage() {
         entry.why_it_helps,
       ].filter(Boolean);
 
-      await createMealLog({
+      const created = await createMealLog({
         logged_date: selectedDate,
         meal_name: entry.name.slice(0, 200),
         kcal: Math.max(0, Math.round(entry.calories)),
@@ -343,14 +373,14 @@ export default function DietPage() {
       });
       await refreshSummary();
       showToast(`+${Math.round(entry.calories)} kcal · ${entry.name}`);
-      return true;
+      return created;
     } catch (err) {
       showToast(
         err instanceof ApiError
           ? err.detail
           : "Failed to log planned item."
       );
-      return false;
+      return null;
     }
   }
 
@@ -391,7 +421,7 @@ export default function DietPage() {
             <ChevronLeft className="h-4 w-4" />
           </button>
           <span className="font-metric min-w-[74px] text-center text-[11px] font-bold tracking-wider text-[#FAFAFA]">
-            {formatDateLabel(selectedDate, todayIso)}
+            {syncingDate ? "..." : formatDateLabel(selectedDate, todayIso)}
           </span>
           <button
             type="button"
@@ -694,7 +724,7 @@ export default function DietPage() {
           preview={analysisPreview}
           loggedDate={selectedDate}
           onConfirmed={handleMealConfirmed}
-          onClose={() => setAnalysisPreview(null)}
+          onClose={handleCancelMealConfirm}
         />
       )}
     </div>

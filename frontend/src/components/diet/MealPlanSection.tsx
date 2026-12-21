@@ -19,6 +19,7 @@ import { ApiError, generateMealPlan } from "@/lib/api";
 import type {
   DailyDietSummary,
   GroceryListItem,
+  MealLog,
   MealPlanEntry,
   MealPlanMode,
   MealPlanResponse,
@@ -28,14 +29,39 @@ interface MealPlanSectionProps {
   userId: string | null;
   selectedDate: string;
   summary: DailyDietSummary | null;
-  onLogEntry: (entry: MealPlanEntry) => Promise<boolean>;
+  onLogEntry: (entry: MealPlanEntry) => Promise<MealLog | null>;
 }
+
+type LoggedEntriesMap = Record<string, string>; // entryId -> mealLogId (or "" for legacy)
 
 interface PersistedMealPlanState {
   plan: MealPlanResponse;
   preferences: string;
   generatedAt: string;
-  loggedByDate: Record<string, string[]>;
+  loggedByDate: Record<string, LoggedEntriesMap | string[]>;
+}
+
+function normalizeLoggedByDate(
+  raw: Record<string, LoggedEntriesMap | string[]> | undefined
+): Record<string, LoggedEntriesMap> {
+  if (!raw || typeof raw !== "object") return {};
+  const result: Record<string, LoggedEntriesMap> = {};
+  for (const [dt, val] of Object.entries(raw)) {
+    if (Array.isArray(val)) {
+      const map: LoggedEntriesMap = {};
+      for (const entryId of val) {
+        if (typeof entryId === "string") map[entryId] = "";
+      }
+      result[dt] = map;
+    } else if (val && typeof val === "object") {
+      const map: LoggedEntriesMap = {};
+      for (const [k, v] of Object.entries(val)) {
+        if (typeof v === "string") map[k] = v;
+      }
+      result[dt] = map;
+    }
+  }
+  return result;
 }
 
 const QUICK_CHIPS = [
@@ -211,7 +237,9 @@ export function MealPlanSection({
   const [preferences, setPreferences] = useState("");
   const [plan, setPlan] = useState<MealPlanResponse | null>(null);
   const [generatedAt, setGeneratedAt] = useState<string | null>(null);
-  const [loggedByDate, setLoggedByDate] = useState<Record<string, string[]>>({});
+  const [loggedByDate, setLoggedByDate] = useState<
+    Record<string, LoggedEntriesMap>
+  >({});
   const [checkedGroceryKeys, setCheckedGroceryKeys] = useState<string[]>([]);
   const [groceryOpen, setGroceryOpen] = useState(true);
 
@@ -232,7 +260,7 @@ export function MealPlanSection({
           setPlan(parsed.plan);
           setPreferences(parsed.preferences ?? "");
           setGeneratedAt(parsed.generatedAt ?? null);
-          setLoggedByDate(parsed.loggedByDate ?? {});
+          setLoggedByDate(normalizeLoggedByDate(parsed.loggedByDate));
         }
       } else {
         setPlan(null);
@@ -290,10 +318,38 @@ export function MealPlanSection({
     }
   }, [userId, hydratedForUser, checkedGroceryKeys]);
 
-  const loggedIdsForSelectedDate = useMemo(
-    () => new Set(loggedByDate[selectedDate] ?? []),
-    [loggedByDate, selectedDate]
-  );
+  // Reconcile logged plan entries with live Meal Ledger so deleted meals can be re-logged.
+  const loggedIdsForSelectedDate = useMemo(() => {
+    const entryMap = loggedByDate[selectedDate] ?? {};
+    if (!summary || summary.date !== selectedDate) {
+      return new Set(Object.keys(entryMap));
+    }
+    const activeMealIds = new Set(summary.meals.map((m) => m.id));
+    const activeMealNames = new Set(
+      summary.meals.map((m) => m.meal_name.trim().toLowerCase())
+    );
+    const planNameById = new Map<string, string>();
+    if (plan) {
+      for (const item of [...plan.meals, ...plan.fruits, ...plan.snacks]) {
+        planNameById.set(item.id, item.name.slice(0, 200).trim().toLowerCase());
+      }
+    }
+
+    const stillLogged = new Set<string>();
+    for (const [entryId, mealLogId] of Object.entries(entryMap)) {
+      if (mealLogId) {
+        if (activeMealIds.has(mealLogId)) {
+          stillLogged.add(entryId);
+        }
+      } else {
+        const expectedName = planNameById.get(entryId);
+        if (expectedName && activeMealNames.has(expectedName)) {
+          stillLogged.add(entryId);
+        }
+      }
+    }
+    return stillLogged;
+  }, [loggedByDate, selectedDate, summary, plan]);
 
   const groupedGroceryList = useMemo(() => {
     if (!plan || plan.grocery_list.length === 0) return [];
@@ -354,14 +410,16 @@ export function MealPlanSection({
   async function handleLogPlanEntry(entry: MealPlanEntry) {
     setLoggingEntryId(entry.id);
     try {
-      const ok = await onLogEntry(entry);
-      if (ok) {
+      const created = await onLogEntry(entry);
+      if (created) {
         setLoggedByDate((prev) => {
-          const existing = prev[selectedDate] ?? [];
-          if (existing.includes(entry.id)) return prev;
+          const existing = prev[selectedDate] ?? {};
           return {
             ...prev,
-            [selectedDate]: [...existing, entry.id],
+            [selectedDate]: {
+              ...existing,
+              [entry.id]: created.id,
+            },
           };
         });
       }
@@ -604,7 +662,7 @@ export function MealPlanSection({
                 </p>
                 <p className="font-metric mt-1 text-base font-bold text-[#FAFAFA]">
                   {(plan.mode === "eat_next"
-                    ? plan.remaining_calories
+                    ? liveRemainingKcal
                     : plan.target_calories
                   ).toLocaleString()}
                 </p>
@@ -621,7 +679,7 @@ export function MealPlanSection({
                 </p>
                 <p className="font-metric mt-1 text-base font-bold text-[#22C55E]">
                   {plan.mode === "eat_next"
-                    ? `${plan.remaining_protein_g}g`
+                    ? `${liveRemainingProtein}g`
                     : `${plan.target_protein_g}g`}
                 </p>
                 <p className="font-metric mt-0.5 text-[10px] text-[#A1A1AA]">

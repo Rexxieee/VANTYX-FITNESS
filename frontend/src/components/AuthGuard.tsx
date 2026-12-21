@@ -4,6 +4,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { Loader2 } from "lucide-react";
 import { supabase } from "@/lib/supabase";
+import { registerNotificationServiceWorker } from "@/lib/reminders";
 import { VantyxMark } from "@/components/VantyxMark";
 
 export function AuthGuard({ children }: { children: ReactNode }) {
@@ -13,14 +14,21 @@ export function AuthGuard({ children }: { children: ReactNode }) {
   useEffect(() => {
     let active = true;
 
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      if (!active) return;
-      if (session) {
-        setAuthorized(true);
-      } else {
+    supabase.auth
+      .getSession()
+      .then(({ data: { session } }) => {
+        if (!active) return;
+        if (session) {
+          setAuthorized(true);
+          void registerNotificationServiceWorker();
+        } else {
+          router.replace("/login");
+        }
+      })
+      .catch(() => {
+        if (!active) return;
         router.replace("/login");
-      }
-    });
+      });
 
     const {
       data: { subscription },

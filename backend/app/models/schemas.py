@@ -59,10 +59,10 @@ class StapleFoodCreateRequest(BaseModel):
     name: str = Field(..., min_length=1, max_length=200)
     category: StapleCategory
     serving_label: str = Field(..., min_length=1, max_length=200)
-    kcal: int = Field(..., ge=0)
-    protein_g: float = Field(..., ge=0)
-    carbs_g: float = Field(..., ge=0)
-    fat_g: float = Field(..., ge=0)
+    kcal: int = Field(..., ge=0, le=20000)
+    protein_g: float = Field(..., ge=0, le=5000)
+    carbs_g: float = Field(..., ge=0, le=5000)
+    fat_g: float = Field(..., ge=0, le=5000)
     notes: str | None = None
     is_favorite: bool = False
 
@@ -149,6 +149,7 @@ class ExerciseTargetResponse(BaseModel):
 class WorkoutSessionCreateRequest(BaseModel):
     template_id: str | None = None
     day_name: str = Field(..., min_length=1, max_length=120)
+    session_date: date | None = None
 
 
 class WorkoutSetCreateRequest(BaseModel):
@@ -195,7 +196,7 @@ class ActiveWorkoutSessionResponse(WorkoutSessionResponse):
 
 
 class CompleteSessionRequest(BaseModel):
-    duration_min: int | None = Field(default=None, ge=0, le=600)
+    duration_min: int | None = Field(default=None, ge=0, le=1440)
     notes: str | None = Field(default=None, max_length=1000)
 
 
@@ -226,6 +227,10 @@ class MealAnalysisResponse(BaseModel):
     photo_path: str | None = None
     photo_preview_url: str | None = None
     source: Literal["vision", "text"]
+
+
+class MealPhotoCleanupRequest(BaseModel):
+    photo_path: str = Field(..., min_length=1, max_length=500)
 
 
 class MealLogCreateRequest(BaseModel):
@@ -503,6 +508,7 @@ class ActivityWebhookRequest(BaseModel):
     source: Literal["apple_health", "android_sync"] = "apple_health"
     activity_date: date | None = None
     force_set: bool = False
+    dry_run: bool = False
 
 
 class ActivityWebhookResponse(BaseModel):
@@ -511,7 +517,7 @@ class ActivityWebhookResponse(BaseModel):
     steps: int
     distance_km: float
     active_kcal: int
-    source: Literal["apple_health", "android_sync"]
+    source: ActivitySource
 
 
 # ============================================================================

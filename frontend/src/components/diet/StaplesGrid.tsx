@@ -41,6 +41,7 @@ export function StaplesGrid({
   const [multiplier, setMultiplier] = useState<number>(1);
   const [expandedNoteId, setExpandedNoteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   // Add Custom Staple modal state
   const [showCustomModal, setShowCustomModal] = useState(false);
@@ -76,14 +77,18 @@ export function StaplesGrid({
     if (
       !Number.isFinite(parsedKcal) ||
       parsedKcal < 0 ||
+      parsedKcal > 20000 ||
       !Number.isFinite(parsedP) ||
       parsedP < 0 ||
+      parsedP > 5000 ||
       !Number.isFinite(parsedC) ||
       parsedC < 0 ||
+      parsedC > 5000 ||
       !Number.isFinite(parsedF) ||
-      parsedF < 0
+      parsedF < 0 ||
+      parsedF > 5000
     ) {
-      setCustomError("Enter valid macro numbers (0 or higher).");
+      setCustomError("Enter valid macro numbers (kcal 0–20,000; macros 0–5,000g).");
       return;
     }
 
@@ -121,12 +126,17 @@ export function StaplesGrid({
   }
 
   async function handleDeleteCustom(stapleId: string) {
+    setDeleteError(null);
     setDeletingId(stapleId);
     try {
       await deleteStaple(stapleId);
       onStapleDeleted(stapleId);
-    } catch {
-      // Ignore error silently or keep card intact
+    } catch (err) {
+      setDeleteError(
+        err instanceof ApiError
+          ? err.detail
+          : "Failed to delete custom staple. Please try again."
+      );
     } finally {
       setDeletingId(null);
     }
@@ -199,6 +209,16 @@ export function StaplesGrid({
           })}
         </div>
       </div>
+
+      {deleteError && (
+        <div
+          role="alert"
+          className="mt-2.5 flex items-start gap-2 rounded-xl border border-[#FF2E4C]/40 bg-[#FF2E4C]/10 px-3 py-2 text-xs text-[#FAFAFA]"
+        >
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#FF2E4C]" />
+          <span>{deleteError}</span>
+        </div>
+      )}
 
       {/* 2-Column Mobile Grid */}
       {filtered.length === 0 ? (
@@ -402,6 +422,7 @@ export function StaplesGrid({
                     id="staple_kcal"
                     type="number"
                     min="0"
+                    max="20000"
                     required
                     value={kcal}
                     onChange={(e) => setKcal(e.target.value)}
@@ -419,8 +440,9 @@ export function StaplesGrid({
                   <input
                     id="staple_p"
                     type="number"
-                    step="0.5"
+                    step="0.1"
                     min="0"
+                    max="5000"
                     required
                     value={protein}
                     onChange={(e) => setProtein(e.target.value)}
@@ -438,8 +460,9 @@ export function StaplesGrid({
                   <input
                     id="staple_c"
                     type="number"
-                    step="0.5"
+                    step="0.1"
                     min="0"
+                    max="5000"
                     required
                     value={carbs}
                     onChange={(e) => setCarbs(e.target.value)}
@@ -457,8 +480,9 @@ export function StaplesGrid({
                   <input
                     id="staple_f"
                     type="number"
-                    step="0.5"
+                    step="0.1"
                     min="0"
+                    max="5000"
                     required
                     value={fat}
                     onChange={(e) => setFat(e.target.value)}

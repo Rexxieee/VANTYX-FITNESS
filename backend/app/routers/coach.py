@@ -26,9 +26,16 @@ from app.services.gemini_ai import (
 router = APIRouter(prefix="/api/coach", tags=["coach"])
 
 
-def _fetch_14d_user_data(user_id: str) -> dict[str, Any]:
-    """Fetch profile and last 14 days of training, nutrition, weigh-in, and check-in data."""
-    cutoff_14d = (date.today() - timedelta(days=13)).isoformat()
+def _fetch_14d_user_data(
+    user_id: str,
+    reference_date: date | None = None,
+) -> dict[str, Any]:
+    """Fetch profile and recent training, nutrition, weigh-in, and check-in data."""
+    ref_date = reference_date or date.today()
+    cutoff_14d = (ref_date - timedelta(days=13)).isoformat()
+    # Fetch 28 days of weigh-ins so latest-anchored 7d vs prior-7d windows stay intact
+    # even when the user skipped weigh-ins over the last few days.
+    weighin_cutoff = (ref_date - timedelta(days=27)).isoformat()
 
     profile_res = (
         supabase.table("profiles")
@@ -86,7 +93,7 @@ def _fetch_14d_user_data(user_id: str) -> dict[str, Any]:
         supabase.table("daily_weighins")
         .select("id, weigh_date, weight_kg")
         .eq("user_id", user_id)
-        .gte("weigh_date", cutoff_14d)
+        .gte("weigh_date", weighin_cutoff)
         .order("weigh_date", desc=False)
         .execute()
     )
@@ -151,6 +158,7 @@ def list_coach_messages(
 @router.post("/chat", response_model=CoachChatResponse)
 def send_coach_chat(
     payload: CoachChatRequest,
+    target_date: date | None = Query(default=None),
     user_id: str = Depends(get_current_user),
 ) -> dict[str, Any]:
     """Send a message to VANTYX Coach with full 14-day live context and persist both turns."""
@@ -161,7 +169,8 @@ def send_coach_chat(
             detail="Message cannot be empty.",
         )
 
-    data = _fetch_14d_user_data(user_id)
+    ref_date = target_date or date.today()
+    data = _fetch_14d_user_data(user_id, reference_date=ref_date)
     context_snapshot = build_coach_context_snapshot(
         profile=data["profile"],
         templates=data["templates"],
@@ -171,6 +180,7 @@ def send_coach_chat(
         weighins=data["weighins"],
         latest_checkin=data["latest_checkin"],
         daily_activity=data["daily_activity"],
+        reference_date=ref_date,
     )
 
     history_res = (
@@ -195,6 +205,14 @@ def send_coach_chat(
         )
     user_msg = saved_user_res.data[0]
 
+    def _rollback_user_msg() -> None:
+        try:
+            supabase.table("coach_messages").delete().eq("id", user_msg["id"]).eq(
+                "user_id", user_id
+            ).execute()
+        except Exception:
+            pass
+
     try:
         reply_text = generate_coach_reply(
             user_message=user_text,
@@ -202,21 +220,27 @@ def send_coach_chat(
             recent_history=recent_history,
         )
     except CoachAIError as exc:
-        # Roll back the orphaned user turn so a retry does not duplicate it in history.
-        supabase.table("coach_messages").delete().eq("id", user_msg["id"]).eq(
-            "user_id", user_id
-        ).execute()
+        _rollback_user_msg()
         raise HTTPException(
             status_code=exc.status_code,
             detail=exc.message,
         ) from exc
+    except Exception:
+        _rollback_user_msg()
+        raise
 
-    saved_assistant_res = (
-        supabase.table("coach_messages")
-        .insert({"user_id": user_id, "role": "assistant", "content": reply_text})
-        .execute()
-    )
+    try:
+        saved_assistant_res = (
+            supabase.table("coach_messages")
+            .insert({"user_id": user_id, "role": "assistant", "content": reply_text})
+            .execute()
+        )
+    except Exception:
+        _rollback_user_msg()
+        raise
+
     if not saved_assistant_res.data:
+        _rollback_user_msg()
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to save assistant reply",
@@ -258,10 +282,12 @@ def list_weekly_checkins(
 
 @router.post("/checkins/generate", response_model=WeeklyCheckinResponse)
 def generate_weekly_checkin(
+    target_date: date | None = Query(default=None),
     user_id: str = Depends(get_current_user),
 ) -> dict[str, Any]:
     """Compute deterministic weekly metrics, generate coaching narrative, and upsert check-in."""
-    data = _fetch_14d_user_data(user_id)
+    ref_date = target_date or date.today()
+    data = _fetch_14d_user_data(user_id, reference_date=ref_date)
     profile = data["profile"]
     if not profile:
         raise HTTPException(
@@ -280,6 +306,7 @@ def generate_weekly_checkin(
         weighins=data["weighins"],
         meal_logs=data["meal_logs"],
         sessions=data["sessions"],
+        reference_date=ref_date,
     )
     week_start_iso = metrics["week_start_date"].isoformat()
 
@@ -312,6 +339,7 @@ def generate_weekly_checkin(
         weighins=data["weighins"],
         latest_checkin=data["latest_checkin"],
         daily_activity=data["daily_activity"],
+        reference_date=ref_date,
     )
 
     ai_report = generate_weekly_checkin_report(

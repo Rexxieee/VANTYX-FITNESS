@@ -34,6 +34,7 @@ import type {
   WorkoutTemplate,
 } from "@/lib/types";
 import { formatShortDate, pickNextTemplate } from "@/lib/workoutUtils";
+import { getTodayLocalIso } from "@/lib/reminders";
 import { ActiveSessionView } from "@/components/workout/ActiveSessionView";
 import { ExerciseGuideModal } from "@/components/workout/ExerciseGuideModal";
 import { SplitGeneratorCard } from "@/components/workout/SplitGeneratorCard";
@@ -138,6 +139,7 @@ export default function WorkoutPage() {
       const created = await startWorkoutSession({
         template_id: chosen.id,
         day_name: chosen.day_name,
+        session_date: getTodayLocalIso(),
       });
       setActiveSession({ ...created, sets: [] });
       setCompletedSummary(null);
@@ -155,6 +157,12 @@ export default function WorkoutPage() {
   function handleSessionCompleted(summary: SessionSummary) {
     setActiveSession(null);
     setCompletedSummary(summary);
+  }
+
+  async function handleSessionDiscarded() {
+    setActiveSession(null);
+    setCompletedSummary(null);
+    await loadWorkoutData();
   }
 
   async function handleDismissSummary() {
@@ -179,6 +187,7 @@ export default function WorkoutPage() {
       <ActiveSessionView
         session={activeSession}
         onCompleted={handleSessionCompleted}
+        onDiscarded={handleSessionDiscarded}
       />
     );
   }

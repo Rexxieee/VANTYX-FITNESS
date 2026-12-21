@@ -171,6 +171,7 @@ export interface ActiveWorkoutSession extends WorkoutSession {
 export interface StartSessionPayload {
   template_id?: string | null;
   day_name: string;
+  session_date?: string;
 }
 
 export interface LogSetPayload {
@@ -434,7 +435,7 @@ export interface ActivityWebhookResult {
   steps: number;
   distance_km: number;
   active_kcal: number;
-  source: "apple_health" | "android_sync";
+  source: ActivitySource;
 }
 
 export type ReminderCategory =

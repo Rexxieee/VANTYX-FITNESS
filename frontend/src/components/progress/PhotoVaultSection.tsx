@@ -411,7 +411,7 @@ export function PhotoVaultSection({
                     id="weight_snapshot"
                     type="number"
                     inputMode="decimal"
-                    step="0.1"
+                    step="0.01"
                     min="20"
                     max="350"
                     value={weightSnapshot}

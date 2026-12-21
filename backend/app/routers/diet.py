@@ -1,9 +1,11 @@
 import logging
 from datetime import date
+from pathlib import PurePosixPath
 from typing import Any
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
+from fastapi.concurrency import run_in_threadpool
 
 from app.db import supabase
 from app.dependencies import get_current_user
@@ -12,6 +14,7 @@ from app.models.schemas import (
     MealAnalysisResponse,
     MealLogCreateRequest,
     MealLogResponse,
+    MealPhotoCleanupRequest,
     MealPlanRequest,
     MealPlanResponse,
 )
@@ -29,6 +32,54 @@ router = APIRouter(prefix="/api/diet", tags=["diet"])
 MEAL_PHOTOS_BUCKET = "meal-photos"
 SIGNED_URL_TTL_SECONDS = 3600
 MAX_PHOTO_SIZE_BYTES = 8 * 1024 * 1024  # 8 MB
+UPLOAD_READ_CHUNK_BYTES = 64 * 1024  # 64 KB
+
+
+def _validate_user_photo_path(raw_path: str, user_id: str) -> str:
+    """Strictly validate that a storage path is a direct child of '{user_id}/' with no traversal."""
+    cleaned = raw_path.strip()
+    if not cleaned or "\\" in cleaned or "\x00" in cleaned or cleaned.startswith("/"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Invalid meal photo path.",
+        )
+    parts = PurePosixPath(cleaned).parts
+    if (
+        len(parts) != 2
+        or parts[0] != user_id
+        or parts[1] in ("", ".", "..")
+        or cleaned != f"{parts[0]}/{parts[1]}"
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Invalid meal photo path.",
+        )
+    return cleaned
+
+
+async def _read_upload_limited(upload: UploadFile, max_bytes: int) -> bytes:
+    """Stream an uploaded file in chunks and reject payloads exceeding max_bytes before OOM."""
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        chunk = await upload.read(UPLOAD_READ_CHUNK_BYTES)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > max_bytes:
+            raise HTTPException(
+                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                detail="Image exceeds the 8 MB maximum size limit.",
+            )
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def _remove_meal_photo_best_effort(photo_path: str) -> None:
+    try:
+        supabase.storage.from_(MEAL_PHOTOS_BUCKET).remove([photo_path])
+    except Exception:
+        logger.warning("Best-effort photo removal failed for %s", photo_path)
 
 ALLOWED_IMAGE_MIME_TO_EXT: dict[str, str] = {
     "image/jpeg": "jpg",
@@ -180,26 +231,24 @@ async def analyze_meal_endpoint(
         mime_type = "image/jpeg" if raw_mime == "image/jpg" else raw_mime
         ext = ALLOWED_IMAGE_MIME_TO_EXT[raw_mime]
 
-        image_bytes = await photo.read()
+        image_bytes = await _read_upload_limited(photo, MAX_PHOTO_SIZE_BYTES)
         if not image_bytes:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Uploaded image file is empty.",
             )
-        if len(image_bytes) > MAX_PHOTO_SIZE_BYTES:
-            raise HTTPException(
-                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-                detail="Image exceeds the 8 MB maximum size limit.",
-            )
 
         photo_path = f"{user_id}/{uuid4()}.{ext}"
         try:
-            supabase.storage.from_(MEAL_PHOTOS_BUCKET).upload(
-                path=photo_path,
-                file=image_bytes,
-                file_options={"content-type": mime_type},
-            )
-            photo_preview_url = _create_signed_photo_url(photo_path)
+            def _upload_and_sign() -> str | None:
+                supabase.storage.from_(MEAL_PHOTOS_BUCKET).upload(
+                    path=photo_path,
+                    file=image_bytes,
+                    file_options={"content-type": mime_type},
+                )
+                return _create_signed_photo_url(photo_path)
+
+            photo_preview_url = await run_in_threadpool(_upload_and_sign)
         except Exception as exc:
             logger.exception("Failed to upload meal photo to Supabase Storage.")
             raise HTTPException(
@@ -208,16 +257,23 @@ async def analyze_meal_endpoint(
             ) from exc
 
     try:
-        analysis = analyze_meal(
+        analysis = await run_in_threadpool(
+            analyze_meal,
             description=cleaned_desc or None,
             image_bytes=image_bytes,
             image_mime_type=mime_type,
         )
     except MealAnalysisError as exc:
+        if photo_path:
+            await run_in_threadpool(_remove_meal_photo_best_effort, photo_path)
         raise HTTPException(
             status_code=exc.status_code,
             detail=exc.message,
         ) from exc
+    except Exception:
+        if photo_path:
+            await run_in_threadpool(_remove_meal_photo_best_effort, photo_path)
+        raise
 
     return {
         **analysis,
@@ -227,18 +283,38 @@ async def analyze_meal_endpoint(
     }
 
 
+@router.post("/photos/cleanup")
+def cleanup_unconfirmed_meal_photo(
+    payload: MealPhotoCleanupRequest,
+    user_id: str = Depends(get_current_user),
+) -> dict[str, bool]:
+    """Delete an unconfirmed meal photo if it belongs to the user and is not linked to any log."""
+    validated_path = _validate_user_photo_path(payload.photo_path, user_id)
+    in_use = (
+        supabase.table("meal_logs")
+        .select("id")
+        .eq("user_id", user_id)
+        .eq("photo_path", validated_path)
+        .limit(1)
+        .execute()
+    )
+    if in_use.data:
+        return {"deleted": False}
+    _remove_meal_photo_best_effort(validated_path)
+    return {"deleted": True}
+
+
 @router.post("/meals", response_model=MealLogResponse, status_code=status.HTTP_201_CREATED)
 def create_meal_log(
     payload: MealLogCreateRequest,
     user_id: str = Depends(get_current_user),
 ) -> dict[str, Any]:
     """Save a confirmed meal entry into meal_logs."""
-    photo_path = payload.photo_path.strip() if payload.photo_path else None
-    if photo_path and not photo_path.startswith(f"{user_id}/"):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Invalid meal photo path.",
-        )
+    photo_path = (
+        _validate_user_photo_path(payload.photo_path, user_id)
+        if payload.photo_path and payload.photo_path.strip()
+        else None
+    )
 
     record = {
         "user_id": user_id,
@@ -288,13 +364,20 @@ def delete_meal_log(
         )
 
     photo_path = lookup.data[0].get("photo_path")
-    if photo_path:
-        try:
-            supabase.storage.from_(MEAL_PHOTOS_BUCKET).remove([photo_path])
-        except Exception:
-            logger.warning("Best-effort photo removal failed for %s", photo_path)
-
     supabase.table("meal_logs").delete().eq("id", meal_id).eq("user_id", user_id).execute()
+
+    if photo_path:
+        still_referenced = (
+            supabase.table("meal_logs")
+            .select("id")
+            .eq("user_id", user_id)
+            .eq("photo_path", photo_path)
+            .limit(1)
+            .execute()
+        )
+        if not still_referenced.data:
+            _remove_meal_photo_best_effort(photo_path)
+
     return {"deleted": True, "id": meal_id}
 
 

@@ -11,6 +11,7 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { getActivitySummary, getProfile } from "@/lib/api";
+import { getTodayLocalIso } from "@/lib/reminders";
 import type { ActivitySummary, Profile } from "@/lib/types";
 import { ActivityStatsCard } from "@/components/activity/ActivityStatsCard";
 import { BackgroundSyncCard } from "@/components/activity/BackgroundSyncCard";
@@ -34,7 +35,7 @@ export default function ActivityPage() {
     setError(null);
 
     const [summaryRes, profileRes] = await Promise.allSettled([
-      getActivitySummary(14),
+      getActivitySummary(14, getTodayLocalIso()),
       getProfile(),
     ]);
 
@@ -62,7 +63,7 @@ export default function ActivityPage() {
   }, [loadData]);
 
   const refreshSummary = useCallback(async () => {
-    const updated = await getActivitySummary(14);
+    const updated = await getActivitySummary(14, getTodayLocalIso());
     setSummary(updated);
   }, []);
 

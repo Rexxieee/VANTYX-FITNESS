@@ -195,6 +195,7 @@ export default function TodayDashboardPage() {
     setLoading(true);
     setError(null);
 
+    const currentTodayIso = getTodayLocalIso();
     const [
       profileResult,
       staplesResult,
@@ -209,14 +210,14 @@ export default function TodayDashboardPage() {
     ] = await Promise.allSettled([
       getProfile(),
       getStaples(),
-      getDailyDietSummary(),
-      getWeighIns(14),
+      getDailyDietSummary(currentTodayIso),
+      getWeighIns(14, currentTodayIso),
       getActiveWorkoutSession(),
       getWorkoutTemplates(),
       getWorkoutHistory(),
       getWeeklyCheckins(1),
-      getActivitySummary(7),
-      getReminderStatus(getTodayLocalIso(), new Date().getHours()),
+      getActivitySummary(7, currentTodayIso),
+      getReminderStatus(currentTodayIso, new Date().getHours()),
     ]);
 
     if (staplesResult.status === "fulfilled") {
@@ -289,7 +290,7 @@ export default function TodayDashboardPage() {
 
   useEffect(() => {
     if (reminderStatus) {
-      dispatchPendingBrowserNotifications(reminderStatus, reminderSettings);
+      void dispatchPendingBrowserNotifications(reminderStatus, reminderSettings);
     }
   }, [reminderStatus, reminderSettings]);
 
@@ -306,10 +307,11 @@ export default function TodayDashboardPage() {
     setProfile(saved);
     setNeedsCalibration(false);
     setIsEditingProfile(false);
-    getDailyDietSummary()
+    const currentTodayIso = getTodayLocalIso();
+    getDailyDietSummary(currentTodayIso)
       .then((summary) => setDietSummary(summary))
       .catch(() => {});
-    getReminderStatus(todayIso, new Date().getHours())
+    getReminderStatus(currentTodayIso, new Date().getHours())
       .then((nextStatus) => setReminderStatus(nextStatus))
       .catch(() => {});
     if (!staplesLoaded) {
@@ -337,7 +339,7 @@ export default function TodayDashboardPage() {
         weight_kg: Math.round(parsed * 100) / 100,
         weigh_date: todayIso,
       });
-      const updated = await getWeighIns(14);
+      const updated = await getWeighIns(14, todayIso);
       setWeighInSummary(updated);
       setEditingWeighIn(false);
       getReminderStatus(todayIso, new Date().getHours())
@@ -733,7 +735,7 @@ export default function TodayDashboardPage() {
               id="morning-weighin-input"
               type="number"
               inputMode="decimal"
-              step="0.1"
+              step="0.01"
               min="20"
               max="350"
               required

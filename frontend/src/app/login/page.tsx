@@ -35,14 +35,20 @@ export default function LoginPage() {
   useEffect(() => {
     let active = true;
 
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      if (!active) return;
-      if (session) {
-        router.replace("/");
-      } else {
+    supabase.auth
+      .getSession()
+      .then(({ data: { session } }) => {
+        if (!active) return;
+        if (session) {
+          router.replace("/");
+        } else {
+          setCheckingSession(false);
+        }
+      })
+      .catch(() => {
+        if (!active) return;
         setCheckingSession(false);
-      }
-    });
+      });
 
     const {
       data: { subscription },

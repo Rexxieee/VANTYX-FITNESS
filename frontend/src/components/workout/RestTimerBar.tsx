@@ -61,11 +61,11 @@ export function RestTimerBar({
   const prevRemainingRef = useRef<number>(remainingSec);
 
   useEffect(() => {
-    if (prevRemainingRef.current > 0 && remainingSec === 0) {
+    if (totalSec > 0 && prevRemainingRef.current > 0 && remainingSec === 0) {
       playRestChime();
     }
-    prevRemainingRef.current = remainingSec;
-  }, [remainingSec]);
+    prevRemainingRef.current = totalSec > 0 ? remainingSec : 0;
+  }, [remainingSec, totalSec]);
 
   if (totalSec <= 0) return null;
 

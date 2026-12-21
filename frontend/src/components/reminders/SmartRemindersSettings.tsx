@@ -121,7 +121,7 @@ export function SmartRemindersSettings() {
       const triggered = filterVisiblePendingItems(status, settings);
       const suppressed = getSuppressedLabels(status);
       const browserNotificationSent =
-        triggered.length > 0 ? sendTestNotification(triggered[0]) : false;
+        triggered.length > 0 ? await sendTestNotification(triggered[0]) : false;
 
       setTestPreview({
         status,
@@ -369,7 +369,9 @@ export function SmartRemindersSettings() {
                 <p className="text-[11px] text-[#A1A1AA]">
                   {testPreview.browserNotificationSent
                     ? "Browser test notification dispatched."
-                    : "In-app preview shown (enable browser alerts above for OS push popups)."}
+                    : notifInfo.state === "granted"
+                      ? "In-app preview shown (your browser blocked or suppressed the OS popup)."
+                      : "In-app preview shown (enable browser alerts above for OS push popups)."}
                 </p>
               </div>
             )}

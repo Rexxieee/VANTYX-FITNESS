@@ -13,6 +13,7 @@ import {
   RotateCcw,
 } from "lucide-react";
 import { ApiError, logActivity } from "@/lib/api";
+import { getTodayLocalIso } from "@/lib/reminders";
 import { formatDurationClock } from "@/lib/workoutUtils";
 
 interface LiveMotionTrackerProps {
@@ -80,11 +81,17 @@ export function LiveMotionTracker({
   const motionListenerRef = useRef<((event: DeviceMotionEvent) => void) | null>(
     null
   );
+  const isTrackingRef = useRef<boolean>(false);
+  const mountedRef = useRef<boolean>(true);
+  const activeStartedAtRef = useRef<number | null>(null);
+  const accumulatedElapsedSecRef = useRef<number>(0);
 
   const releaseWakeLock = useCallback(async () => {
     const sentinel = wakeLockRef.current;
     wakeLockRef.current = null;
-    setWakeLockActive(false);
+    if (mountedRef.current) {
+      setWakeLockActive(false);
+    }
     if (sentinel && !sentinel.released) {
       try {
         await sentinel.release();
@@ -101,10 +108,21 @@ export function LiveMotionTracker({
       };
       if (!nav.wakeLock) return;
       const sentinel = await nav.wakeLock.request("screen");
+      // Guard against pause/discard/unmount occurring while the request was pending.
+      if (!mountedRef.current || !isTrackingRef.current) {
+        try {
+          await sentinel.release();
+        } catch {
+          // Ignore release errors
+        }
+        return;
+      }
       wakeLockRef.current = sentinel;
       setWakeLockActive(true);
     } catch {
-      setWakeLockActive(false);
+      if (mountedRef.current) {
+        setWakeLockActive(false);
+      }
     }
   }, []);
 
@@ -202,12 +220,20 @@ export function LiveMotionTracker({
     [detachSensors]
   );
 
-  // Elapsed timer while actively tracking
+  // Wall-clock anchored elapsed timer while actively tracking (prevents background drift)
   useEffect(() => {
     if (trackingState !== "active") return;
-    const interval = setInterval(() => {
-      setElapsedSec((s) => s + 1);
-    }, 1000);
+    const syncElapsed = () => {
+      if (activeStartedAtRef.current !== null) {
+        const delta = Math.max(
+          0,
+          Math.floor((Date.now() - activeStartedAtRef.current) / 1000)
+        );
+        setElapsedSec(accumulatedElapsedSecRef.current + delta);
+      }
+    };
+    syncElapsed();
+    const interval = setInterval(syncElapsed, 500);
     return () => clearInterval(interval);
   }, [trackingState]);
 
@@ -216,7 +242,7 @@ export function LiveMotionTracker({
     if (trackingState !== "active") return;
     const onVisibility = () => {
       if (document.visibilityState === "visible") {
-        acquireWakeLock();
+        void acquireWakeLock();
       }
     };
     document.addEventListener("visibilitychange", onVisibility);
@@ -225,9 +251,12 @@ export function LiveMotionTracker({
 
   // Cleanup on unmount
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
+      isTrackingRef.current = false;
       detachSensors();
-      releaseWakeLock();
+      void releaseWakeLock();
     };
   }, [detachSensors, releaseWakeLock]);
 
@@ -264,12 +293,24 @@ export function LiveMotionTracker({
       }
     }
 
+    isTrackingRef.current = true;
+    activeStartedAtRef.current = Date.now();
     attachSensors(useGps);
-    await acquireWakeLock();
     setTrackingState("active");
+    await acquireWakeLock();
   }
 
   async function handlePause() {
+    if (activeStartedAtRef.current !== null) {
+      const delta = Math.max(
+        0,
+        Math.floor((Date.now() - activeStartedAtRef.current) / 1000)
+      );
+      accumulatedElapsedSecRef.current += delta;
+      activeStartedAtRef.current = null;
+      setElapsedSec(accumulatedElapsedSecRef.current);
+    }
+    isTrackingRef.current = false;
     detachSensors();
     await releaseWakeLock();
     setTrackingState("paused");
@@ -280,6 +321,9 @@ export function LiveMotionTracker({
   }
 
   async function handleDiscard() {
+    isTrackingRef.current = false;
+    activeStartedAtRef.current = null;
+    accumulatedElapsedSecRef.current = 0;
     detachSensors();
     await releaseWakeLock();
     setTrackingState("idle");
@@ -309,30 +353,56 @@ export function LiveMotionTracker({
 
     setError(null);
     setSaving(true);
+    const totalElapsedSec =
+      activeStartedAtRef.current !== null
+        ? accumulatedElapsedSecRef.current +
+          Math.max(0, Math.floor((Date.now() - activeStartedAtRef.current) / 1000))
+        : accumulatedElapsedSecRef.current;
+    isTrackingRef.current = false;
+    activeStartedAtRef.current = null;
     detachSensors();
     await releaseWakeLock();
 
+    const stepsToSave = sessionSteps;
+    const clampedMinutes =
+      totalElapsedSec >= 30
+        ? Math.min(1440, Math.max(1, Math.round(totalElapsedSec / 60)))
+        : 0;
+
     try {
       await logActivity({
-        steps: sessionSteps,
+        steps: stepsToSave,
         distance_km: displayDistanceKm,
         active_kcal: displayActiveKcal,
-        active_minutes: elapsedSec >= 30 ? Math.max(1, Math.round(elapsedSec / 60)) : 0,
+        active_minutes: clampedMinutes,
         mode: "add",
         source: "live_sensor",
+        activity_date: getTodayLocalIso(),
       });
-      await onSaved();
-      onToast(`Added +${sessionSteps.toLocaleString()} steps to Today`);
-      setTrackingState("idle");
-      setSessionSteps(0);
-      setGpsDistanceKm(0);
-      setElapsedSec(0);
-      setGpsStatus("Stride fallback ready");
     } catch (err) {
+      accumulatedElapsedSecRef.current = totalElapsedSec;
+      setElapsedSec(totalElapsedSec);
       setError(
         err instanceof ApiError ? err.detail : "Failed to save live session."
       );
       setTrackingState("paused");
+      setSaving(false);
+      return;
+    }
+
+    // Reset session immediately after POST succeeds so a refresh error can never double-log steps.
+    accumulatedElapsedSecRef.current = 0;
+    setTrackingState("idle");
+    setSessionSteps(0);
+    setGpsDistanceKm(0);
+    setElapsedSec(0);
+    setGpsStatus("Stride fallback ready");
+    onToast(`Added +${stepsToSave.toLocaleString()} steps to Today`);
+
+    try {
+      await onSaved();
+    } catch {
+      // Activity is already saved; summary will refresh on next reload.
     } finally {
       setSaving(false);
     }

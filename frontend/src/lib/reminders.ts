@@ -228,7 +228,25 @@ function writeNotifiedKeys(dateIso: string, keys: Record<string, boolean>): void
   }
 }
 
-function fireBrowserNotification(title: string, body: string, tag: string): boolean {
+export async function registerNotificationServiceWorker(): Promise<ServiceWorkerRegistration | null> {
+  if (typeof window === "undefined" || !("serviceWorker" in navigator)) {
+    return null;
+  }
+  try {
+    const existing = await navigator.serviceWorker.getRegistration("/sw.js");
+    if (existing) return existing;
+    return await navigator.serviceWorker.register("/sw.js", { scope: "/" });
+  } catch {
+    return null;
+  }
+}
+
+async function fireBrowserNotification(
+  title: string,
+  body: string,
+  tag: string,
+  route: string = "/"
+): Promise<boolean> {
   if (
     typeof window === "undefined" ||
     !("Notification" in window) ||
@@ -236,23 +254,41 @@ function fireBrowserNotification(title: string, body: string, tag: string): bool
   ) {
     return false;
   }
+
+  const options: NotificationOptions = {
+    body,
+    icon: "/icons/icon-192.png",
+    tag,
+    data: { route },
+  };
+
+  // Prefer ServiceWorkerRegistration.showNotification() — required on Android Chrome PWAs.
+  if ("serviceWorker" in navigator) {
+    try {
+      const reg = await registerNotificationServiceWorker();
+      const activeReg = reg ?? (await navigator.serviceWorker.ready);
+      if (activeReg && typeof activeReg.showNotification === "function") {
+        await activeReg.showNotification(title, options);
+        return true;
+      }
+    } catch {
+      // Fall through to window.Notification fallback
+    }
+  }
+
   try {
-    new window.Notification(title, {
-      body,
-      icon: "/icons/icon-192.svg",
-      tag,
-    });
+    new window.Notification(title, options);
     return true;
   } catch {
     return false;
   }
 }
 
-export function dispatchPendingBrowserNotifications(
+export async function dispatchPendingBrowserNotifications(
   status: ReminderStatus,
   settings: ReminderSettings,
   now: Date = new Date()
-): number {
+): Promise<number> {
   if (
     typeof window === "undefined" ||
     !("Notification" in window) ||
@@ -269,10 +305,11 @@ export function dispatchPendingBrowserNotifications(
 
   for (const item of triggered) {
     if (sentMap[item.key]) continue;
-    const sent = fireBrowserNotification(
+    const sent = await fireBrowserNotification(
       `VANTYX · ${item.title}`,
       item.description,
-      `vantyx-${status.date}-${item.key}`
+      `vantyx-${status.date}-${item.key}`,
+      item.route
     );
     if (sent) {
       sentMap[item.key] = true;
@@ -286,10 +323,13 @@ export function dispatchPendingBrowserNotifications(
   return sentCount;
 }
 
-export function sendTestNotification(item: PendingReminderItem): boolean {
+export async function sendTestNotification(
+  item: PendingReminderItem
+): Promise<boolean> {
   return fireBrowserNotification(
     `VANTYX Test · ${item.title}`,
     item.description,
-    `vantyx-test-${item.key}`
+    `vantyx-test-${item.key}`,
+    item.route
   );
 }

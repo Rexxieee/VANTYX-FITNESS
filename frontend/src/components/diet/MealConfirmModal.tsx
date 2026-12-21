@@ -196,7 +196,7 @@ export function MealConfirmModal({
                 id="confirm_protein"
                 type="number"
                 inputMode="decimal"
-                step="0.5"
+                step="0.1"
                 min="0"
                 required
                 value={protein}
@@ -216,7 +216,7 @@ export function MealConfirmModal({
                 id="confirm_carbs"
                 type="number"
                 inputMode="decimal"
-                step="0.5"
+                step="0.1"
                 min="0"
                 required
                 value={carbs}
@@ -236,7 +236,7 @@ export function MealConfirmModal({
                 id="confirm_fat"
                 type="number"
                 inputMode="decimal"
-                step="0.5"
+                step="0.1"
                 min="0"
                 required
                 value={fat}

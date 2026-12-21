@@ -138,6 +138,7 @@ def build_coach_context_snapshot(
     weighins: list[dict[str, Any]],
     latest_checkin: dict[str, Any] | None,
     daily_activity: list[dict[str, Any]] | None = None,
+    reference_date: date | None = None,
 ) -> dict[str, Any]:
     """Assemble a compact, token-efficient 14-day JSON context snapshot for Gemini coaching."""
     p = profile or {}
@@ -291,8 +292,9 @@ def build_coach_context_snapshot(
             daily_activity,
             key=lambda row: str(row.get("activity_date") or ""),
         )
-        today_iso = date.today().isoformat()
-        cutoff_7d_iso = (date.today() - timedelta(days=6)).isoformat()
+        ref_date = reference_date or date.today()
+        today_iso = ref_date.isoformat()
+        cutoff_7d_iso = (ref_date - timedelta(days=6)).isoformat()
 
         today_row = next(
             (

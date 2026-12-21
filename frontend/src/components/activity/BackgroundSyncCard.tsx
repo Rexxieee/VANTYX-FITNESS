@@ -19,6 +19,7 @@ import {
   rotateActivitySyncToken,
   sendTestWebhookSync,
 } from "@/lib/api";
+import { getTodayLocalIso } from "@/lib/reminders";
 import { StepSyncFlowchart } from "@/components/guide/StepSyncFlowchart";
 
 interface BackgroundSyncCardProps {
@@ -102,7 +103,11 @@ export function BackgroundSyncCard({
     setTesting(true);
     try {
       const source = platform === "iphone" ? "apple_health" : "android_sync";
-      const res = await sendTestWebhookSync(syncToken, 100, source);
+      const res = await sendTestWebhookSync(
+        syncToken,
+        source,
+        getTodayLocalIso()
+      );
       await onSynced();
       onToast(
         `Webhook verified! Today's synced steps: ${res.steps.toLocaleString()}`
@@ -273,7 +278,7 @@ export function BackgroundSyncCard({
             ) : (
               <Send className="h-3.5 w-3.5" />
             )}
-            <span>Test Sync (+100 steps)</span>
+            <span>Test Webhook</span>
           </button>
         </div>
       </div>

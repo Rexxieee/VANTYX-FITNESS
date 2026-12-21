@@ -817,13 +817,23 @@ def generate_coach_reply(
     for msg in recent_history[-10:]:
         role = "model" if msg.get("role") == "assistant" else "user"
         text = str(msg.get("content") or "").strip()
-        if text:
-            contents.append(
-                types.Content(
-                    role=role,
-                    parts=[types.Part.from_text(text=text)],
-                )
+        if not text:
+            continue
+        # Ensure history starts on a user turn and merges/skips consecutive identical roles.
+        if not contents and role != "user":
+            continue
+        if contents and contents[-1].role == role:
+            contents[-1].parts.append(types.Part.from_text(text=text))
+            continue
+        contents.append(
+            types.Content(
+                role=role,
+                parts=[types.Part.from_text(text=text)],
             )
+        )
+
+    if contents and contents[-1].role == "user":
+        contents.pop()
 
     contents.append(
         types.Content(

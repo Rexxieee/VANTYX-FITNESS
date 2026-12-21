@@ -203,6 +203,10 @@ export function ExerciseCard({
   function commitSwap() {
     const trimmed = swapInput.trim();
     if (trimmed) {
+      if (trimmed !== displayName) {
+        setDrafts({});
+        setRowError(null);
+      }
       onRename(trimmed);
     } else {
       setSwapInput(displayName);

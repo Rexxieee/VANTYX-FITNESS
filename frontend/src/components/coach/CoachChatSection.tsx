@@ -10,6 +10,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { ApiError, clearCoachMessages, sendCoachMessage } from "@/lib/api";
+import { getTodayLocalIso } from "@/lib/reminders";
 import type { CoachMessage } from "@/lib/types";
 import { FormattedText } from "@/components/coach/FormattedText";
 
@@ -37,6 +38,7 @@ export function CoachChatSection({
   const [error, setError] = useState<string | null>(null);
 
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const threadGenRef = useRef(0);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -44,9 +46,13 @@ export function CoachChatSection({
 
   async function submitPrompt(text: string) {
     const trimmed = text.trim();
-    if (!trimmed || sending) return;
+    if (!trimmed || sending || clearing) return;
+
+    const gen = threadGenRef.current;
+    const baseMessages = messages;
 
     setError(null);
+    setConfirmClear(false);
     setInput("");
     setSending(true);
 
@@ -59,18 +65,19 @@ export function CoachChatSection({
       content: trimmed,
       created_at: new Date().toISOString(),
     };
-    const nextList = [...messages, optimisticUser];
-    onMessagesChange(nextList);
+    onMessagesChange([...baseMessages, optimisticUser]);
 
     try {
-      const result = await sendCoachMessage(trimmed);
+      const result = await sendCoachMessage(trimmed, getTodayLocalIso());
+      if (gen !== threadGenRef.current) return;
       onMessagesChange([
-        ...messages,
+        ...baseMessages,
         result.user_message,
         result.assistant_message,
       ]);
     } catch (err) {
-      onMessagesChange(messages);
+      if (gen !== threadGenRef.current) return;
+      onMessagesChange(baseMessages);
       setInput(trimmed);
       if (err instanceof ApiError) {
         setError(err.detail);
@@ -88,9 +95,11 @@ export function CoachChatSection({
   }
 
   async function handleClearThread() {
+    if (sending || clearing) return;
     setClearing(true);
     try {
       await clearCoachMessages();
+      threadGenRef.current += 1;
       onMessagesChange([]);
       setConfirmClear(false);
       onToast("Coach conversation cleared");
@@ -127,7 +136,7 @@ export function CoachChatSection({
                 </button>
                 <button
                   type="button"
-                  disabled={clearing}
+                  disabled={clearing || sending}
                   onClick={handleClearThread}
                   className="rounded-lg bg-[#FF2E4C] px-2.5 py-1 text-[10px] font-bold text-[#FAFAFA] hover:bg-[#E11D48] disabled:opacity-60"
                 >
@@ -137,10 +146,11 @@ export function CoachChatSection({
             ) : (
               <button
                 type="button"
+                disabled={sending}
                 onClick={() => setConfirmClear(true)}
                 aria-label="Clear coach conversation"
                 title="Clear conversation"
-                className="flex h-7 w-7 items-center justify-center rounded-lg border border-[#222228] bg-[#18181C] text-[#A1A1AA] hover:border-[#FF2E4C]/50 hover:text-[#FF2E4C]"
+                className="flex h-7 w-7 items-center justify-center rounded-lg border border-[#222228] bg-[#18181C] text-[#A1A1AA] hover:border-[#FF2E4C]/50 hover:text-[#FF2E4C] disabled:opacity-40"
               >
                 <Trash2 className="h-3.5 w-3.5" />
               </button>
@@ -252,6 +262,7 @@ export function CoachChatSection({
         <div className="flex items-center gap-2">
           <input
             type="text"
+            maxLength={2000}
             value={input}
             onChange={(e) => setInput(e.target.value)}
             placeholder="Ask VANTYX Coach..."

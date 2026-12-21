@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   Camera,
@@ -16,6 +16,7 @@ import {
   getStrengthProgress,
   getWeighIns,
 } from "@/lib/api";
+import { getTodayLocalIso } from "@/lib/reminders";
 import type {
   PoseTag,
   ProgressPhoto,
@@ -57,6 +58,13 @@ export default function ProgressPage() {
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
+  const weighInSeqRef = useRef(0);
+  const photoSeqRef = useRef(0);
+  const timeframeRef = useRef(timeframeDays);
+  const poseFilterRef = useRef(poseFilter);
+  timeframeRef.current = timeframeDays;
+  poseFilterRef.current = poseFilter;
+
   useEffect(() => {
     if (!toast) return;
     const timer = setTimeout(() => setToast(null), 2800);
@@ -66,11 +74,15 @@ export default function ProgressPage() {
   const loadAll = useCallback(async () => {
     setLoading(true);
     setError(null);
+    const wSeq = ++weighInSeqRef.current;
+    const pSeq = ++photoSeqRef.current;
+    const activeTimeframe = timeframeRef.current;
+    const activePose = poseFilterRef.current;
 
     const [weighinsRes, strengthRes, photosRes] = await Promise.allSettled([
-      getWeighIns(timeframeDays),
+      getWeighIns(activeTimeframe, getTodayLocalIso()),
       getStrengthProgress(),
-      getProgressPhotos(poseFilter === "all" ? undefined : poseFilter),
+      getProgressPhotos(activePose === "all" ? undefined : activePose),
     ]);
 
     if (
@@ -88,34 +100,58 @@ export default function ProgressPage() {
       return;
     }
 
-    if (weighinsRes.status === "fulfilled") {
+    if (weighinsRes.status === "fulfilled" && wSeq === weighInSeqRef.current) {
       setWeighInSummary(weighinsRes.value);
     }
     if (strengthRes.status === "fulfilled") {
       setStrength(strengthRes.value);
     }
-    if (photosRes.status === "fulfilled") {
+    if (photosRes.status === "fulfilled" && pSeq === photoSeqRef.current) {
       setPhotos(photosRes.value);
     }
 
     setLoading(false);
-  }, [timeframeDays, poseFilter]);
+  }, []);
 
   useEffect(() => {
-    loadAll();
+    void loadAll();
   }, [loadAll]);
 
-  const refreshWeighIns = useCallback(async () => {
-    const data = await getWeighIns(timeframeDays);
-    setWeighInSummary(data);
-  }, [timeframeDays]);
+  const refreshWeighIns = useCallback(
+    async (daysOverride?: 14 | 30 | 90) => {
+      const targetDays = daysOverride ?? timeframeRef.current;
+      const seq = ++weighInSeqRef.current;
+      const data = await getWeighIns(targetDays, getTodayLocalIso());
+      if (seq === weighInSeqRef.current) {
+        setWeighInSummary(data);
+      }
+    },
+    []
+  );
 
-  const refreshPhotos = useCallback(async () => {
-    const data = await getProgressPhotos(
-      poseFilter === "all" ? undefined : poseFilter
-    );
-    setPhotos(data);
-  }, [poseFilter]);
+  const refreshPhotos = useCallback(
+    async (poseOverride?: "all" | PoseTag) => {
+      const targetPose = poseOverride ?? poseFilterRef.current;
+      const seq = ++photoSeqRef.current;
+      const data = await getProgressPhotos(
+        targetPose === "all" ? undefined : targetPose
+      );
+      if (seq === photoSeqRef.current) {
+        setPhotos(data);
+      }
+    },
+    []
+  );
+
+  function handleChangeTimeframe(days: 14 | 30 | 90) {
+    setTimeframeDays(days);
+    void refreshWeighIns(days).catch(() => {});
+  }
+
+  function handleChangePoseFilter(pose: "all" | PoseTag) {
+    setPoseFilter(pose);
+    void refreshPhotos(pose).catch(() => {});
+  }
 
   return (
     <div className="space-y-4 px-4 py-5">
@@ -206,8 +242,8 @@ export default function ProgressPage() {
             <WeightTrackerSection
               summary={weighInSummary}
               timeframeDays={timeframeDays}
-              onChangeTimeframe={(days) => setTimeframeDays(days)}
-              onUpdated={refreshWeighIns}
+              onChangeTimeframe={handleChangeTimeframe}
+              onUpdated={() => refreshWeighIns()}
               onToast={setToast}
             />
           )}
@@ -221,8 +257,8 @@ export default function ProgressPage() {
               photos={photos}
               poseFilter={poseFilter}
               latestWeightKg={weighInSummary.latest_weight_kg}
-              onChangePoseFilter={(pose) => setPoseFilter(pose)}
-              onRefresh={refreshPhotos}
+              onChangePoseFilter={handleChangePoseFilter}
+              onRefresh={() => refreshPhotos()}
               onToast={setToast}
             />
           )}

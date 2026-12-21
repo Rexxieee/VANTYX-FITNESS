@@ -14,6 +14,7 @@ import {
   YAxis,
 } from "recharts";
 import { ApiError, logActivity, updateStepGoal } from "@/lib/api";
+import { getTodayLocalIso } from "@/lib/reminders";
 import type { ActivitySummary, DailyActivityDay } from "@/lib/types";
 import { formatShortDate } from "@/lib/workoutUtils";
 
@@ -81,6 +82,7 @@ export function ActivityStatsCard({
         steps: parsed,
         mode: manualMode,
         source: "manual",
+        activity_date: getTodayLocalIso(),
       });
       setManualSteps("");
       await onUpdated();

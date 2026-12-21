@@ -225,6 +225,15 @@ export function deleteMealLog(
   });
 }
 
+export function cleanupUnconfirmedMealPhoto(
+  photo_path: string
+): Promise<{ deleted: boolean }> {
+  return apiFetch<{ deleted: boolean }>("/api/diet/photos/cleanup", {
+    method: "POST",
+    body: JSON.stringify({ photo_path }),
+  });
+}
+
 export function generateMealPlan(
   payload: MealPlanRequest
 ): Promise<MealPlanResponse> {
@@ -292,6 +301,15 @@ export function deleteWorkoutSet(
   );
 }
 
+export function discardWorkoutSession(
+  sessionId: string
+): Promise<{ deleted: boolean; id: string }> {
+  return apiFetch<{ deleted: boolean; id: string }>(
+    `/api/workouts/sessions/${sessionId}`,
+    { method: "DELETE" }
+  );
+}
+
 export function completeWorkoutSession(
   sessionId: string,
   payload: CompleteSessionPayload
@@ -311,8 +329,15 @@ export function getWorkoutHistory(): Promise<WorkoutHistoryItem[]> {
   });
 }
 
-export function getWeighIns(days: number = 90): Promise<WeighInSummary> {
-  return apiFetch<WeighInSummary>(`/api/progress/weighins?days=${days}`, {
+export function getWeighIns(
+  days: number = 90,
+  targetDate?: string
+): Promise<WeighInSummary> {
+  const params = new URLSearchParams({ days: String(days) });
+  if (targetDate) {
+    params.set("target_date", targetDate);
+  }
+  return apiFetch<WeighInSummary>(`/api/progress/weighins?${params.toString()}`, {
     method: "GET",
   });
 }
@@ -377,8 +402,14 @@ export function getCoachMessages(limit: number = 40): Promise<CoachMessage[]> {
   });
 }
 
-export function sendCoachMessage(message: string): Promise<CoachChatResult> {
-  return apiFetch<CoachChatResult>("/api/coach/chat", {
+export function sendCoachMessage(
+  message: string,
+  targetDate?: string
+): Promise<CoachChatResult> {
+  const query = targetDate
+    ? `?target_date=${encodeURIComponent(targetDate)}`
+    : "";
+  return apiFetch<CoachChatResult>(`/api/coach/chat${query}`, {
     method: "POST",
     body: JSON.stringify({ message }),
   });
@@ -398,8 +429,13 @@ export function getWeeklyCheckins(
   });
 }
 
-export function generateWeeklyCheckin(): Promise<WeeklyCheckin> {
-  return apiFetch<WeeklyCheckin>("/api/coach/checkins/generate", {
+export function generateWeeklyCheckin(
+  targetDate?: string
+): Promise<WeeklyCheckin> {
+  const query = targetDate
+    ? `?target_date=${encodeURIComponent(targetDate)}`
+    : "";
+  return apiFetch<WeeklyCheckin>(`/api/coach/checkins/generate${query}`, {
     method: "POST",
   });
 }
@@ -413,8 +449,15 @@ export function applyWeeklyCheckin(
   );
 }
 
-export function getActivitySummary(days: number = 14): Promise<ActivitySummary> {
-  return apiFetch<ActivitySummary>(`/api/activity/summary?days=${days}`, {
+export function getActivitySummary(
+  days: number = 14,
+  targetDate?: string
+): Promise<ActivitySummary> {
+  const params = new URLSearchParams({ days: String(days) });
+  if (targetDate) {
+    params.set("target_date", targetDate);
+  }
+  return apiFetch<ActivitySummary>(`/api/activity/summary?${params.toString()}`, {
     method: "GET",
   });
 }
@@ -469,8 +512,8 @@ export function rotateActivitySyncToken(): Promise<{ sync_token: string }> {
 
 export async function sendTestWebhookSync(
   token: string,
-  steps: number = 100,
-  source: "apple_health" | "android_sync" = "apple_health"
+  source: "apple_health" | "android_sync" = "apple_health",
+  activityDate?: string
 ): Promise<ActivityWebhookResult> {
   const apiBaseUrl = resolveApiBaseUrl();
   let response: Response;
@@ -481,7 +524,12 @@ export async function sendTestWebhookSync(
         "Content-Type": "application/json",
         "X-Sync-Token": token,
       },
-      body: JSON.stringify({ steps, source }),
+      body: JSON.stringify({
+        steps: 0,
+        source,
+        activity_date: activityDate,
+        dry_run: true,
+      }),
       cache: "no-store",
     });
   } catch {

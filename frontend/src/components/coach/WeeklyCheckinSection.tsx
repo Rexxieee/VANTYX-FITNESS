@@ -16,6 +16,7 @@ import {
   applyWeeklyCheckin,
   generateWeeklyCheckin,
 } from "@/lib/api";
+import { getTodayLocalIso } from "@/lib/reminders";
 import type { WeeklyCheckin } from "@/lib/types";
 import { formatShortDate } from "@/lib/workoutUtils";
 import { FormattedText } from "@/components/coach/FormattedText";
@@ -49,7 +50,7 @@ export function WeeklyCheckinSection({
     setError(null);
     setRunning(true);
     try {
-      await generateWeeklyCheckin();
+      await generateWeeklyCheckin(getTodayLocalIso());
       await onRefresh();
       onToast("Weekly Check-In audit completed");
     } catch (err) {

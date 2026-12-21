@@ -3,7 +3,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
 
-from app.db import supabase
+from app.db import fetch_all_rows, supabase
 from app.dependencies import get_current_user
 from app.models.schemas import (
     ActiveWorkoutSessionResponse,
@@ -77,13 +77,14 @@ def create_workout_split(
         focus_notes=payload.focus_notes,
     )
 
-    (
+    existing_active = (
         supabase.table("workout_templates")
-        .update({"is_active": False})
+        .select("id")
         .eq("user_id", user_id)
         .eq("is_active", True)
         .execute()
     )
+    old_active_ids = [row["id"] for row in (existing_active.data or [])]
 
     records = [
         {
@@ -101,6 +102,15 @@ def create_workout_split(
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to save generated workout templates",
+        )
+
+    if old_active_ids:
+        (
+            supabase.table("workout_templates")
+            .update({"is_active": False})
+            .eq("user_id", user_id)
+            .in_("id", old_active_ids)
+            .execute()
         )
 
     templates = sorted(inserted.data, key=lambda row: row["day_order"])
@@ -140,29 +150,27 @@ def get_template_targets(
 
     exercise_names = list({ex["name"] for ex in exercises})
 
-    completed_sessions_res = (
-        supabase.table("workout_sessions")
+    completed_sessions = fetch_all_rows(
+        lambda: supabase.table("workout_sessions")
         .select("id")
         .eq("user_id", user_id)
         .eq("completed", True)
         .order("session_date", desc=True)
         .order("created_at", desc=True)
-        .execute()
+        .order("id", desc=True)
     )
     completed_rank: dict[str, int] = {
-        row["id"]: idx
-        for idx, row in enumerate(completed_sessions_res.data or [])
+        row["id"]: idx for idx, row in enumerate(completed_sessions)
     }
 
-    sets_res = (
-        supabase.table("workout_sets")
-        .select("session_id, exercise_name, set_number, weight_kg, reps, rpe, est_1rm")
+    all_sets = fetch_all_rows(
+        lambda: supabase.table("workout_sets")
+        .select("id, session_id, exercise_name, set_number, weight_kg, reps, rpe, est_1rm")
         .eq("user_id", user_id)
         .in_("exercise_name", exercise_names)
         .order("set_number", desc=False)
-        .execute()
+        .order("id", desc=False)
     )
-    all_sets = sets_res.data or []
 
     sets_by_exercise: dict[str, list[dict[str, Any]]] = {}
     for row in all_sets:
@@ -269,7 +277,19 @@ def start_session(
     payload: WorkoutSessionCreateRequest,
     user_id: str = Depends(get_current_user),
 ) -> dict[str, Any]:
-    """Start a new in-progress workout session."""
+    """Start a new in-progress workout session (or resume an already-active one)."""
+    existing_active = (
+        supabase.table("workout_sessions")
+        .select("*")
+        .eq("user_id", user_id)
+        .eq("completed", False)
+        .order("created_at", desc=True)
+        .limit(1)
+        .execute()
+    )
+    if existing_active.data:
+        return existing_active.data[0]
+
     if payload.template_id:
         tpl_check = (
             supabase.table("workout_templates")
@@ -288,7 +308,7 @@ def start_session(
     record = {
         "user_id": user_id,
         "template_id": payload.template_id,
-        "session_date": date.today().isoformat(),
+        "session_date": (payload.session_date or date.today()).isoformat(),
         "day_name": payload.day_name.strip(),
         "total_volume_kg": 0,
         "completed": False,
@@ -335,7 +355,8 @@ def log_set(
         .select("est_1rm")
         .eq("user_id", user_id)
         .eq("exercise_name", exercise_name)
-        .order("est_1rm", desc=True)
+        .not_.is_("est_1rm", "null")
+        .order("est_1rm", desc=True, nullsfirst=False)
         .limit(1)
         .execute()
     )
@@ -388,6 +409,37 @@ def delete_set(
             detail="Workout set not found",
         )
     return {"deleted": True, "id": set_id}
+
+
+@router.delete("/sessions/{session_id}")
+def discard_session(
+    session_id: str,
+    user_id: str = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Discard an in-progress (incomplete) workout session owned by the authenticated user."""
+    lookup = (
+        supabase.table("workout_sessions")
+        .select("id, completed")
+        .eq("id", session_id)
+        .eq("user_id", user_id)
+        .limit(1)
+        .execute()
+    )
+    if not lookup.data:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Workout session not found",
+        )
+    if bool(lookup.data[0].get("completed")):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Completed sessions cannot be discarded.",
+        )
+
+    supabase.table("workout_sessions").delete().eq("id", session_id).eq(
+        "user_id", user_id
+    ).eq("completed", False).execute()
+    return {"deleted": True, "id": session_id}
 
 
 @router.post("/sessions/{session_id}/complete", response_model=CompleteSessionResponse)

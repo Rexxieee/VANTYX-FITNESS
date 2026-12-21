@@ -4,7 +4,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
 
-from app.db import supabase
+from app.db import fetch_all_rows, supabase
 from app.dependencies import get_current_user
 from app.models.schemas import (
     ActivityLogRequest,
@@ -94,25 +94,33 @@ def _get_user_biometrics(user_id: str) -> tuple[float, float, int]:
 @router.get("/summary", response_model=ActivitySummaryResponse)
 def get_activity_summary(
     days: int = Query(default=14, ge=1, le=90),
+    target_date: date | None = Query(default=None),
     user_id: str = Depends(get_current_user),
 ) -> dict[str, Any]:
-    """Return today's steps, daily goal, 7d average, streak, and chronological daily history."""
+    """Return today's steps, daily goal, 7d average, uncapped streak, and daily history."""
     _, _, daily_step_goal = _get_user_biometrics(user_id)
 
-    cutoff = (date.today() - timedelta(days=days - 1)).isoformat()
-    res = (
-        supabase.table("daily_activity")
+    ref_date = target_date or date.today()
+    ref_iso = ref_date.isoformat()
+    history_cutoff = (ref_date - timedelta(days=days - 1)).isoformat()
+
+    all_rows = fetch_all_rows(
+        lambda: supabase.table("daily_activity")
         .select("*")
         .eq("user_id", user_id)
-        .gte("activity_date", cutoff)
+        .lte("activity_date", ref_iso)
         .order("activity_date", desc=False)
-        .execute()
     )
-    history = res.data or []
     today_row, avg_7d_steps, streak_days = _compute_activity_rollups(
-        history,
+        all_rows,
         daily_step_goal=daily_step_goal,
+        reference_date=ref_date,
     )
+    history = [
+        row
+        for row in all_rows
+        if history_cutoff <= str(row.get("activity_date") or "")[:10] <= ref_iso
+    ]
 
     return {
         "today": today_row,
@@ -263,10 +271,9 @@ def rotate_sync_token(
 def ingest_activity_webhook(
     payload: ActivityWebhookRequest,
     x_sync_token: str | None = Header(default=None, alias="X-Sync-Token"),
-    token: str | None = Query(default=None),
 ) -> dict[str, Any]:
-    """Token-authenticated endpoint for Apple Shortcuts / Android Health Connect background sync."""
-    resolved_token = (x_sync_token or token or "").strip()
+    """Header-authenticated endpoint for Apple Shortcuts / Android Health Connect background sync."""
+    resolved_token = (x_sync_token or "").strip()
     if not resolved_token:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -302,10 +309,25 @@ def ingest_activity_webhook(
     )
     existing = existing_res.data[0] if existing_res.data else None
 
+    if payload.dry_run:
+        return {
+            "status": "synced",
+            "activity_date": resolved_date,
+            "steps": int(existing.get("steps") or 0) if existing else 0,
+            "distance_km": round(float(existing.get("distance_km") or 0.0), 2)
+            if existing
+            else 0.0,
+            "active_kcal": int(existing.get("active_kcal") or 0) if existing else 0,
+            "source": str(existing.get("source") or payload.source)
+            if existing
+            else payload.source,
+        }
+
+    final_source = payload.source
     if existing is not None and not payload.force_set:
         existing_steps = int(existing.get("steps") or 0)
         if existing_steps >= payload.steps:
-            # Keep the higher existing count so stale background jobs never regress today's steps.
+            # Keep the higher existing count and original source so stale syncs never regress data.
             final_steps = existing_steps
             final_distance = round(float(existing.get("distance_km") or 0.0), 2)
             final_kcal = int(existing.get("active_kcal") or 0)
@@ -313,6 +335,7 @@ def ingest_activity_webhook(
                 int(existing.get("active_minutes") or 0),
                 int(payload.active_minutes or 0),
             )
+            final_source = str(existing.get("source") or payload.source)
         else:
             computed = estimate_activity_metrics(
                 steps=payload.steps,
@@ -348,7 +371,7 @@ def ingest_activity_webhook(
         "distance_km": final_distance,
         "active_kcal": final_kcal,
         "active_minutes": final_minutes,
-        "source": payload.source,
+        "source": final_source,
     }
     upserted = (
         supabase.table("daily_activity")
@@ -367,5 +390,5 @@ def ingest_activity_webhook(
         "steps": final_steps,
         "distance_km": final_distance,
         "active_kcal": final_kcal,
-        "source": payload.source,
+        "source": final_source,
     }
